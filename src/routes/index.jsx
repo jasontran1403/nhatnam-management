@@ -170,6 +170,8 @@ import AttendanceSheetsPage from '../pages/owner/AttendanceSheetsPage';
 import BonusTrendPage from '../pages/owner/BonusTrendPage';
 import BonusSummaryPage from '../pages/owner/BonusSummaryPage';
 import AccountantBonusViewPage from '../pages/accountant/AccountantBonusViewPage';
+// Quản lý nhân sự (Kế Toán Trưởng): gộp Bảng lương + Báo cáo thưởng (read-only).
+import AccountantHrPage from '../pages/accountant/AccountantHrPage';
 
 import QuotationPage from '../pages/seller/QuotationPage';
 import SuperAccountantCustomers from '../pages/accountant/SuperAccountantCustomers';
@@ -560,8 +562,12 @@ export default function AppRoutes() {
         {/* Quản lý lương — phiếu lương theo tháng */}
         <Route path="my-payroll" element={<MyPayrollPage />} />
         <Route path="my-requests" element={<MyRequestsPage />} />
-        {/* 10/2026 — Kế Toán Trưởng xem thưởng tháng (read-only). */}
+        {/* 10/2026 — Kế Toán Trưởng xem thưởng tháng (read-only). Giữ lại cho
+            backward compat với deep-link cũ; nav mới trỏ về /super-accountant/hr. */}
         <Route path="monthly-bonus" element={<AccountantBonusViewPage />} />
+        {/* 12/2026 — Quản lý nhân sự: gộp Bảng lương + Báo cáo thưởng (read-only).
+            Việc TÍNH lương/thưởng vẫn nằm ở Chủ tịch. */}
+        <Route path="hr" element={<AccountantHrPage />} />
       </Route>
 
       {/* ── OPERATOR */}

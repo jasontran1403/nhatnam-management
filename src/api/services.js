@@ -379,7 +379,12 @@ export const incomeApi = {
   update: (id, data) => api.put(`/api/income-vouchers/${id}`, data),
   /**
    * Cấn trừ phần dư của phiếu thu nguồn sang 1 đơn CÙNG KHÁCH.
-   * body: { targetOrderCode, handling: 'FULL'|'PARTIAL', amount, receiptNumber }
+   * body: {
+   *   targetOrderCode, handling: 'FULL'|'PARTIAL', amount, receiptNumber,
+   *   paymentType: 'CASH'|'BANK_TRANSFER',
+   *   // chỉ khi BANK_TRANSFER:
+   *   bankName, bankAccountNumber, bankAccountHolder
+   * }
    */
   offset: (id, data) => api.post(`/api/income-vouchers/${id}/offset`, data),
   getLogs: (id) => api.get(`/api/income-vouchers/${id}/logs`),

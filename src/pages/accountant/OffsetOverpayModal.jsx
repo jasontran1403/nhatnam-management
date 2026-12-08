@@ -11,11 +11,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X, Search, RefreshCw, Package, CheckCircle2,
+  Banknote, CreditCard, AlertCircle,
 } from 'lucide-react';
 import api from '../../api/axios';
 import { incomeApi } from '../../api/services';
 import { useToast } from '../../components/common/Toast';
 import { formatVND } from '../../utils/format.js';
+import { VIETNAM_BANKS } from '../../constants/vietnamBanks';
 
 const parseVND = (s) => Number(String(s ?? '').replace(/[^\d]/g, '')) || 0;
 const nf = (n) => new Intl.NumberFormat('vi-VN').format(Math.round(Number(n) || 0));
@@ -43,6 +45,13 @@ export default function OffsetOverpayModal({ voucher, onClose, onCreated }) {
   const [amount, setAmount] = useState(''); // chỉ dùng cho PARTIAL
   const [receiptNumber, setReceiptNumber] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // ── Hình thức thanh toán của phiếu thu MỚI (12/2026) ─────────────────────
+  // Nếu chuyển khoản: nhập tên ngân hàng (chọn từ danh mục), STK, tên chủ TK.
+  const [paymentType, setPaymentType] = useState('CASH'); // CASH | BANK_TRANSFER
+  const [bankName, setBankName] = useState('');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [bankAccountHolder, setBankAccountHolder] = useState('');
 
   // Gợi ý số phiếu kế tiếp
   useEffect(() => {
@@ -97,10 +106,15 @@ export default function OffsetOverpayModal({ voucher, onClose, onCreated }) {
 
   const effectiveAmount = handling === 'FULL' ? maxCollectable : parseVND(amount);
 
+  // Khi chuyển khoản phải nhập đủ tên NH + STK + tên chủ TK.
+  const bankInfoValid = paymentType !== 'BANK_TRANSFER'
+    || (bankName.trim() && bankAccountNumber.trim() && bankAccountHolder.trim());
+
   const canSubmit = selected
     && receiptNumber.trim()
     && effectiveAmount > 0
     && effectiveAmount <= maxCollectable
+    && bankInfoValid
     && !submitting;
 
   const confirm = async () => {
@@ -112,6 +126,10 @@ export default function OffsetOverpayModal({ voucher, onClose, onCreated }) {
         handling,
         amount: handling === 'PARTIAL' ? effectiveAmount : undefined,
         receiptNumber: receiptNumber.trim(),
+        paymentType,
+        bankName: paymentType === 'BANK_TRANSFER' ? bankName.trim() : undefined,
+        bankAccountNumber: paymentType === 'BANK_TRANSFER' ? bankAccountNumber.trim() : undefined,
+        bankAccountHolder: paymentType === 'BANK_TRANSFER' ? bankAccountHolder.trim() : undefined,
       });
       toast('Đã cấn trừ sang đơn ' + selected.orderCode, 'success');
       onCreated && onCreated();
@@ -241,6 +259,58 @@ export default function OffsetOverpayModal({ voucher, onClose, onCreated }) {
                       Vượt mức tối đa {formatVND(maxCollectable)}
                     </p>
                   )}
+                </div>
+              )}
+
+              {/* ── Hình thức thanh toán: Tiền mặt / Chuyển khoản ──────── */}
+              <div>
+                <p className="text-[10px] font-bold text-muted uppercase tracking-wider mb-1.5">Hình thức thanh toán</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" onClick={() => setPaymentType('CASH')}
+                    className={`flex items-center justify-center gap-2 py-2 rounded-xl text-sm font-semibold border transition ${
+                      paymentType === 'CASH'
+                        ? 'bg-gold text-white border-gold'
+                        : 'bg-surface text-ink-2 border-line hover:bg-canvas'
+                    }`}>
+                    <Banknote size={15} /> Tiền mặt
+                  </button>
+                  <button type="button" onClick={() => setPaymentType('BANK_TRANSFER')}
+                    className={`flex items-center justify-center gap-2 py-2 rounded-xl text-sm font-semibold border transition ${
+                      paymentType === 'BANK_TRANSFER'
+                        ? 'bg-blue-500 text-white border-blue-500'
+                        : 'bg-surface text-ink-2 border-line hover:bg-canvas'
+                    }`}>
+                    <CreditCard size={15} /> Chuyển khoản
+                  </button>
+                </div>
+              </div>
+
+              {/* ── Thông tin chuyển khoản (chỉ khi chọn Chuyển khoản) ──── */}
+              {paymentType === 'BANK_TRANSFER' && (
+                <div className="rounded-xl border border-blue-200 dark:border-blue-500/28 bg-blue-50 dark:bg-blue-500/10 p-3 space-y-2.5">
+                  <div className="flex items-center gap-2 text-blue-600 dark:text-blue-300 text-[11px] font-semibold">
+                    <AlertCircle size={12} /> Bắt buộc điền khi chuyển khoản
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-ink mb-1">Tên ngân hàng *</label>
+                    <select value={bankName} onChange={e => setBankName(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-blue-500/28 text-sm bg-surface focus:outline-none focus:border-blue-400">
+                      <option value="">-- Chọn ngân hàng * --</option>
+                      {VIETNAM_BANKS.map(b => <option key={b} value={b}>{b}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-ink mb-1">Số tài khoản (STK) *</label>
+                    <input value={bankAccountNumber} onChange={e => setBankAccountNumber(e.target.value)}
+                      inputMode="numeric" placeholder="Nhập số tài khoản..."
+                      className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-blue-500/28 text-sm bg-surface focus:outline-none focus:border-blue-400 font-mono" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-ink mb-1">Tên chủ tài khoản *</label>
+                    <input value={bankAccountHolder} onChange={e => setBankAccountHolder(e.target.value)}
+                      placeholder="VD: NGUYEN VAN A"
+                      className="w-full px-3 py-2 rounded-xl border border-blue-200 dark:border-blue-500/28 text-sm bg-surface focus:outline-none focus:border-blue-400" />
+                  </div>
                 </div>
               )}
 

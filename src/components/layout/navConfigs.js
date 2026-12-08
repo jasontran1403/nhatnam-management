@@ -10,7 +10,6 @@ import {
   Wrench, Settings2, ShoppingBag, Archive, CalendarRange, Wallet, Calculator, Building2,
   Boxes, Video, ShieldAlert, Gift,
   CalendarDays,  // Phase 3 — nav Ngày lễ
-  Award,         // 10/2026 — nav Thưởng tháng cho Kế Toán Trưởng
 } from 'lucide-react';
 
 // ── ADMIN ─────────────────────────────────────────────────────────────────────
@@ -157,11 +156,12 @@ export const superAccountantNavRaw = [
   // ── Phiếu đặt hàng nguyên liệu xưởng ────────────────────────────────────
   { to: '/super-accountant/material-requests', labelKey: 'material_requests', icon: ShoppingBag },
   { to: '/super-accountant/pricing', labelKey: 'pricing', icon: Calculator },
-  // ── Quản lý nhân sự (SUPER_ACCOUNTANT được xem HR) ───────────────────────
-  // { to: '/super-accountant/manage', labelKey: 'hr_manage', icon: UserCog },
-  // { to: '/super-accountant/salaries', labelKey: 'salaries', icon: Receipt },
-  // 10/2026 — Kế Toán Trưởng xem thưởng tháng (read-only, 5 phòng).
-  { to: '/super-accountant/monthly-bonus', labelKey: 'monthly_bonus_view', icon: Award },
+  // ── Quản lý nhân sự (SUPER_ACCOUNTANT — read-only) ───────────────────────
+  // 12/2026 — Gộp Bảng lương + Báo cáo thưởng vào 1 nav item "Quản lý nhân sự".
+  // Mỗi báo cáo chỉ XEM; việc tính lương/thưởng vẫn nằm ở Chủ tịch.
+  // (Thay cho entry "Báo cáo thưởng" cũ — route /monthly-bonus vẫn còn để
+  //  backward compat nhưng đã bỏ khỏi nav.)
+  { to: '/super-accountant/hr', labelKey: 'hr_manage', icon: UserCog },
   // Yêu cầu văn phòng phẩm — top-level, dùng chung cho mọi nhân viên
   { to: '/office-supply', labelKey: 'office_supply_requests', icon: Archive },
   // ── Quản lý lương — phiếu lương theo tháng ──────────────────────────────

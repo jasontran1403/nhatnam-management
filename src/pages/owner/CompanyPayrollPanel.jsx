@@ -13,14 +13,14 @@
 //   - Khối phải gộp 3 loại upload (lịch nghỉ · thưởng · phụ cấp) chia 3 cột.
 //   - Upload thưởng/phụ cấp giờ chung cho cả công ty (bỏ per-department).
 //
-// Mọi lifecycle action (upload, Tính lương, Public, Unpublic, Mở lại) gọi
+// Mọi lifecycle action (upload, Tính lương/Tính lại, Unpublic) gọi
 // vào BE Phase 2/7 — FE chỉ việc đọc flags canCalculate/canPublish/...
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Upload, FileSpreadsheet, Trash2, Calculator, Send, Lock, Unlock,
-  AlertCircle, CheckCircle2, RefreshCw, Clock, CalendarClock,
+  AlertCircle, CheckCircle2, Clock, CalendarClock,
   Clock3, Gift, Wallet, CalendarCheck, Download, Search, X, ChevronDown
 } from 'lucide-react';
 import { companyPayrollApi, CALC_STATUS_LABEL, CALC_STATUS_COLOR } from '../../api/companyPayrollApi';
@@ -100,7 +100,7 @@ function CompactSlot({
           Nút Tải lên / Thay file:
           - canUpload = false (đã tính lương / public) → chuyển sang kiểu DISABLED
             xám hẳn, kèm cursor-not-allowed; tooltip hiện lockedReason để OWNER
-            hiểu phải Mở lại trước.
+            hiểu phải Unpublic trước.
           - canUpload = true → kiểu primary bình thường.
         */}
         <SecondaryButton
@@ -108,7 +108,7 @@ function CompactSlot({
           disabled={!canUpload || uploading || deleting}
           loading={uploading}
           size="sm"
-          title={!canUpload ? (lockedReason || 'Đã khoá — Mở lại để chỉnh sửa') : undefined}
+          title={!canUpload ? (lockedReason || 'Đã khoá — Unpublic để chỉnh sửa') : undefined}
           className={`flex-1 text-[11px] ${!canUpload
             ? 'opacity-50 cursor-not-allowed bg-canvas/50 text-muted border-hairline-1'
             : ''}`}>
@@ -120,7 +120,7 @@ function CompactSlot({
             disabled={!canDelete || uploading || deleting}
             loading={deleting}
             size="sm"
-            title={!canDelete ? (lockedReason || 'Đã khoá — Mở lại để chỉnh sửa') : undefined}
+            title={!canDelete ? (lockedReason || 'Đã khoá — Unpublic để chỉnh sửa') : undefined}
             className={!canDelete
               ? 'opacity-50 cursor-not-allowed bg-canvas/50 text-muted border-hairline-1'
               : 'text-red-600 border-red-200 hover:bg-red-50'}>
@@ -367,43 +367,31 @@ export default function CompanyPayrollPanel({ month, year, onStatusChanged }) {
     }
   };
 
+  // (12/2026) "Tính lương"/"Tính lại": dựng lại từ file + tính OT + PUBLIC thẳng.
   const handleCalculate = () => runAction(
     'calc', companyPayrollApi.calculate,
-    'Đã tính lương — nội bộ xem được, nhân viên chưa thấy'
-  );
-  const handlePublish = () => runAction(
-    'publish', companyPayrollApi.publish,
-    'Đã Public — nhân viên vào phiếu lương xem được'
+    'Đã tính lương & Public — nhân viên xem được phiếu lương ngay'
   );
 
+  // (12/2026) Unpublic = ẩn phiếu + MỞ LẠI để chỉnh sửa trong 1 bước, đồng thời
+  // HOÀN phép đã trừ về ví nhân viên. Sau đó bấm "Tính lại" (còn file) hoặc
+  // upload lại file.
   const handleUnpublish = () => askConfirm({
-    title: 'Unpublic phiếu lương?',
+    title: 'Unpublic & mở lại kỳ lương?',
     message:
-      'Nhân viên sẽ không còn xem được phiếu lương tháng này cho tới khi bạn Public lại. ' +
-      'Dữ liệu lương đã tính vẫn giữ nguyên — bạn có thể Public lại bất cứ lúc nào.',
-    confirmLabel: 'Unpublic',
+      'Phiếu lương sẽ bị ẩn khỏi nhân viên và kỳ lương mở lại để chỉnh sửa. ' +
+      'Số ngày phép đã trừ trong kỳ sẽ được HOÀN lại cho nhân viên (xưởng hoàn cả ' +
+      'phút đi trễ/về sớm, phòng khác hoàn ngày nghỉ). OT đã tính sẽ bị xoá. ' +
+      'Bấm "Tính lại" để tính & Public lại (hoặc upload lại file nếu đã xoá).',
+    confirmLabel: 'Unpublic & mở lại',
     tone: 'warn',
     onConfirm: () => {
       closeConfirm();
       runAction('unpublish', companyPayrollApi.unpublish,
-        'Đã Unpublic — phiếu lương bị ẩn khỏi nhân viên');
+        'Đã Unpublic & mở lại — phép đã hoàn, bấm "Tính lại" khi sẵn sàng');
     },
   });
-
-  const handleReopen = () => askConfirm({
-    title: 'Mở lại kỳ lương?',
-    message:
-      'Toàn bộ OT đã tính và các khoản thưởng/phụ cấp đã lock cho tháng này sẽ ' +
-      'bị XOÁ. Sau khi mở lại, bạn có thể upload/import lại các file. Thao tác này ' +
-      'không ảnh hưởng tới file chấm công đã upload.',
-    confirmLabel: 'Mở lại',
-    tone: 'warn',
-    onConfirm: () => {
-      closeConfirm();
-      runAction('reopen', companyPayrollApi.reopen,
-        'Đã Mở lại — có thể upload/import lại');
-    },
-  });
+  // (12/2026) Bỏ "Mở lại" riêng — Unpublic đã gộp mở lại + hoàn phép.
 
   // ── RENDER ────────────────────────────────────────────────────────────────
 
@@ -421,7 +409,7 @@ export default function CompanyPayrollPanel({ month, year, onStatusChanged }) {
 
   const s = status;
   const lockReason = !s.canUploadAdjustments
-    ? `Đang ${CALC_STATUS_LABEL[s.calcStatus]} — Mở lại để chỉnh sửa`
+    ? `Đang ${CALC_STATUS_LABEL[s.calcStatus]} — Unpublic để chỉnh sửa`
     : null;
 
   return (
@@ -465,28 +453,15 @@ export default function CompanyPayrollPanel({ month, year, onStatusChanged }) {
             <CalendarCheck size={15} /> Chuyên cần
           </SecondaryButton>
 
-          {(s.calcStatus === 'NONE' || s.calcStatus === 'UPLOADED') && (
+          {/* (12/2026) FLOW MỚI: "Tính lương" dựng lại + Public THẲNG. Unpublic
+              đưa về UPLOADED để "Tính lại" (và hoàn phép). Bỏ nút Public & Mở lại
+              riêng — nút mặc định là Tính lại. */}
+          {s.calcStatus !== 'PUBLISHED' && (
             <PrimaryButton
               onClick={handleCalculate}
               disabled={!s.canCalculate || actionBusy !== null}
               loading={actionBusy === 'calc'}>
-              <Calculator size={15} /> Tính lương
-            </PrimaryButton>
-          )}
-          {s.calcStatus === 'CALCULATED' && (
-            <SecondaryButton
-              onClick={handleReopen}
-              disabled={!s.canReopen || actionBusy !== null}
-              loading={actionBusy === 'reopen'}>
-              <RefreshCw size={15} /> Mở lại
-            </SecondaryButton>
-          )}
-          {s.calcStatus === 'CALCULATED' && (
-            <PrimaryButton
-              onClick={handlePublish}
-              disabled={!s.canPublish || actionBusy !== null}
-              loading={actionBusy === 'publish'}>
-              <Send size={15} /> Public
+              <Calculator size={15} /> {s.calculatedAt ? 'Tính lại' : 'Tính lương'}
             </PrimaryButton>
           )}
           {s.calcStatus === 'PUBLISHED' && (

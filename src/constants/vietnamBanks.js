@@ -1,0 +1,55 @@
+// src/constants/vietnamBanks.js
+//
+// Danh sách ngân hàng tại Việt Nam — HARDCODE để chọn (không cho gõ tự do),
+// đảm bảo đúng format tên khi lưu. Dùng cho dropdown "Tên ngân hàng" ở các
+// phiếu thu chuyển khoản (modal Cấn trừ phần dư, v.v.).
+//
+// Nguồn: tên viết tắt thông dụng của các NHTM đang hoạt động tại VN.
+export const VIETNAM_BANKS = [
+  'Vietcombank',
+  'VietinBank',
+  'BIDV',
+  'Agribank',
+  'Techcombank',
+  'MB Bank',
+  'ACB',
+  'VPBank',
+  'Sacombank',
+  'HDBank',
+  'VIB',
+  'SHB',
+  'TPBank',
+  'SeABank',
+  'OCB',
+  'MSB',
+  'Eximbank',
+  'LPBank',
+  'Nam A Bank',
+  'SCB',
+  'ABBank',
+  'Bac A Bank',
+  'PVcomBank',
+  'BVBank',
+  'Kienlongbank',
+  'Saigonbank',
+  'PGBank',
+  'NCB',
+  'BaoViet Bank',
+  'VietABank',
+  'DongA Bank',
+  'GPBank',
+  'Oceanbank',
+  'CBBank',
+  'Indovina Bank',
+  'Woori Bank',
+  'Shinhan Bank',
+  'UOB',
+  'HSBC',
+  'Standard Chartered',
+  'Public Bank',
+  'CIMB',
+  'Hong Leong Bank',
+  'Co-opBank',
+];
+
+export default VIETNAM_BANKS;
