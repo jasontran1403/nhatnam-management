@@ -421,6 +421,19 @@ export const cashflowApi = {
   addBank: (data) => api.post('/api/cashflow/banks', data),
   summary: (from, to) => api.get('/api/cashflow/summary', { params: { from, to } }),
   confirm: (data) => api.post('/api/cashflow/confirm', data),
+  /**
+   * Chốt số dư đầu kỳ BACKDATED — chỉ ADMIN/OWNER/KT Trưởng.
+   * data = { confirmedAt, cashCounted, bankBalances, reason }.
+   * {@code confirmedAt} = startOfDay(pickedDate) - 1  → baseline cho "đầu ngày pickedDate".
+   */
+  setBaseline: (data) => api.post('/api/cashflow/baseline', data),
+  /** Xoá baseline đã chốt (chỉ bản matched=false). */
+  deleteBaseline: (id) => api.delete(`/api/cashflow/baseline/${id}`),
+  /**
+   * Tìm baseline tại CHÍNH XÁC moment {@code at} (ms) — FE dùng để detect bản
+   * chốt sẵn khi user đổi "Thời điểm chốt số dư". data=null nếu chưa có.
+   */
+  baselineAt: (atMs) => api.get('/api/cashflow/baseline/at', { params: { at: atMs } }),
   report: (from, to) =>
     api.get('/api/cashflow/report', { params: { from, to }, responseType: 'blob' }),
   /**

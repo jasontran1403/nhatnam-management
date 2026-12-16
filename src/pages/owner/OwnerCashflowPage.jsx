@@ -7,11 +7,14 @@ import { presetToRange } from '../../components/ui/DateRangePicker';
 import DateRangePicker from '../../components/ui/DateRangePicker';
 import {
   Activity, Wallet, Landmark, TrendingUp, TrendingDown, ChevronDown, ChevronUp,
-  CheckCircle, AlertTriangle, FileDown, FileSpreadsheet, ShieldCheck, X, Plus, RefreshCw
+  CheckCircle, AlertTriangle, FileDown, FileSpreadsheet, ShieldCheck, X, Plus, RefreshCw,
+  CalendarCheck, Trash2
 } from 'lucide-react';
 import { BackButton, SubPageButtons } from '../../components/common/SubPageNav';
 import { useLang } from '../../context/LangContext';
 import { useFmt } from '../../utils/useFmt';
+import { useAuth } from '../../context/AuthContext';
+import DateTimePicker from '../../components/ui/DateTimePicker';
 
 const parseVND = (s) => Number(String(s).replace(/[^\d]/g, '')) || 0;
 const nf = (n) => new Intl.NumberFormat('vi-VN').format(n);
@@ -51,6 +54,10 @@ export default function OwnerCashflowPage() {
   const [showOpenBanks, setShowOpenBanks] = useState(false);
   const [showCloseBanks, setShowCloseBanks] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  // Modal chốt/sửa số dư đầu kỳ backdated — chỉ ADMIN/OWNER/KT Trưởng mới thấy nút.
+  const [showSetOpening, setShowSetOpening] = useState(false);
+  const { user } = useAuth();
+  const canSetBaseline = ['ADMIN', 'OWNER', 'SUPER_ACCOUNTANT'].includes(user?.role);
   const [downloading, setDownloading] = useState(false);
   // Excel GỘP (phiếu thu + phiếu chi, sort theo thời gian tạo, có đầu/cuối kỳ).
   const [downloadingXlsx, setDownloadingXlsx] = useState(false);
@@ -133,6 +140,14 @@ export default function OwnerCashflowPage() {
             <FileSpreadsheet size={16} className="text-emerald-600 dark:text-emerald-300" />
             <span className="hidden sm:inline">{downloadingXlsx ? 'Đang xuất...' : 'Sổ quỹ'}</span>
           </button>
+          {canSetBaseline && (
+            <button onClick={() => setShowSetOpening(true)}
+              className="flex items-center gap-1.5 px-3 h-9 rounded-xl bg-surface border border-line text-ink text-sm font-semibold hover:border-gold transition"
+              title="Chốt (hoặc chỉnh) số dư đầu kỳ cho một ngày đã qua — dùng khi khớp lại sổ sách tay.">
+              <CalendarCheck size={16} className="text-indigo-500" />
+              <span className="hidden sm:inline">Chốt số dư đầu kỳ</span>
+            </button>
+          )}
           <button onClick={() => setShowConfirm(true)}
             className="flex items-center gap-1.5 px-3 h-9 rounded-xl bg-gold text-white text-sm font-semibold hover:bg-gold-strong transition"
             title={t('production', 'cash_btn_confirm')}>
@@ -208,23 +223,121 @@ export default function OwnerCashflowPage() {
             </div>
           </div>
 
+          {/* ── CẢNH BÁO: khoảng truy vấn cắt ngang mốc chốt số dư đầu kỳ ──
+               Mọi baseline (matched=false) trong khoảng này làm hỏng bất biến
+               Đầu kỳ + Thu − Chi = Cuối kỳ: các phiếu TRƯỚC baseline đã bị
+               "nuốt" vào số đã chốt rồi NHƯNG vẫn được liệt kê như flows thường.
+               Chỉ cảnh báo khi khoảng BẮT ĐẦU trước baseline (tức baseline nằm
+               giữa range) — nếu `from` = đúng mốc baseline + 1ms thì khớp lại,
+               không cần cảnh báo. Thực tế FE chỉ biết confirmedAt ≥ from, nên
+               dùng ngưỡng: baseline nằm SAU đầu NGÀY của from mới cảnh báo.
+          */}
+          {(() => {
+            const crossed = (data.confirmations || []).filter(c =>
+              c && c.matched === false
+              && c.confirmedAt != null
+              && c.confirmedAt >= range.from
+              && c.confirmedAt <= range.to
+            );
+            if (crossed.length === 0) return null;
+            const dateFmt = (ts) => {
+              const d = new Date(ts);
+              return `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}`;
+            };
+            // Mỗi baseline hiệu lực "đầu ngày X" được lưu ở end-of-day(X-1) =>
+            // "ngày có hiệu lực" = ngày của (confirmedAt + 1 ms). Hiển thị theo
+            // ngày hiệu lực để người đọc đối chiếu dễ với lúc chốt.
+            const dates = Array.from(new Set(crossed.map(c => dateFmt(c.confirmedAt + 1))));
+            return (
+              <div className="rounded-xl border-2 border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 p-3">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle size={16} className="text-amber-600 dark:text-amber-300 mt-0.5 flex-shrink-0" />
+                  <div className="flex-1 min-w-0 text-sm">
+                    <p className="font-bold text-amber-800 dark:text-amber-200">
+                      Khoảng thời gian cắt ngang mốc chốt số dư đầu kỳ
+                    </p>
+                    <p className="text-amber-700 dark:text-amber-200 mt-0.5">
+                      Có {crossed.length} mốc chốt trong khoảng này (hiệu lực: <b>{dates.join(', ')}</b>).
+                      Số liệu có thể không khớp công thức
+                      {' '}<b>Đầu kỳ + Thu − Chi = Cuối kỳ</b>
+                      {' '}vì các phiếu trước mốc chốt đã bị gộp vào số đã chốt,
+                      nhưng vẫn hiện trong danh sách Thu/Chi.
+                    </p>
+                    <p className="text-amber-600 dark:text-amber-300/80 mt-1 text-xs">
+                      Mẹo: để báo cáo khớp, chia khoảng theo mốc chốt — ví dụ xuất riêng
+                      {' '}<i>trước mốc chốt</i> và <i>từ mốc chốt trở đi</i>.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {data.confirmations?.length > 0 && (
             <div className="space-y-2">
-              {data.confirmations.map(c => (
-                <div key={c.id} className={`rounded-xl border p-3 ${c.matched ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-100 dark:border-emerald-500/18' : 'bg-red-50 dark:bg-red-500/10 border-red-100 dark:border-red-500/18'}`}>
-                  <p className={`text-sm font-semibold flex items-center gap-1.5 ${c.matched ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-300'}`}>
-                    {c.matched ? <CheckCircle size={14} /> : <AlertTriangle size={14} />}
-                    {t('production', 'cash_confirmed_at', { time: fmtDateTime(c.confirmedAt), name: c.confirmedByName })}
-                  </p>
-                  {c.matched ? (
-                    <p className="text-xs text-emerald-600 dark:text-emerald-300 mt-0.5">{t('production', 'cash_matched')}</p>
-                  ) : (
-                    <p className="text-xs text-red-600 dark:text-red-300 mt-0.5">
-                      {t('production', 'cash_mismatch_inline', { cash: fmtVND(c.cashCounted), reason: c.reason })}
-                    </p>
-                  )}
-                </div>
-              ))}
+              {data.confirmations.map(c => {
+                // Baseline do nút "Chốt số dư đầu kỳ" sinh ra có reason mang tiền tố
+                // "[Chốt số dư đầu kỳ]" — tô màu indigo để phân biệt với xác nhận
+                // lệch tự nhiên (đếm quỹ phát hiện chênh).
+                const isBackdated = !c.matched && typeof c.reason === 'string'
+                  && c.reason.startsWith('[Chốt số dư đầu kỳ]');
+                const bg = isBackdated
+                  ? 'bg-indigo-50 dark:bg-indigo-500/10 border-indigo-100 dark:border-indigo-500/18'
+                  : c.matched
+                    ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-100 dark:border-emerald-500/18'
+                    : 'bg-red-50 dark:bg-red-500/10 border-red-100 dark:border-red-500/18';
+                const fg = isBackdated
+                  ? 'text-indigo-700 dark:text-indigo-300'
+                  : c.matched
+                    ? 'text-emerald-700 dark:text-emerald-300'
+                    : 'text-red-600 dark:text-red-300';
+                return (
+                  <div key={c.id} className={`rounded-xl border p-3 ${bg}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <p className={`text-sm font-semibold flex items-center gap-1.5 ${fg}`}>
+                        {isBackdated ? <CalendarCheck size={14} />
+                          : c.matched ? <CheckCircle size={14} />
+                          : <AlertTriangle size={14} />}
+                        {isBackdated
+                          ? <>Chốt số dư đầu kỳ — hiệu lực {fmtDateTime(c.confirmedAt + 1)} · {c.confirmedByName}</>
+                          : t('production', 'cash_confirmed_at', { time: fmtDateTime(c.confirmedAt), name: c.confirmedByName })}
+                      </p>
+                      {/* Chỉ cho xoá baseline (matched=false); log "khớp" (matched=true) giữ làm chứng. */}
+                      {canSetBaseline && !c.matched && (
+                        <button
+                          onClick={async () => {
+                            if (!window.confirm('Xoá bản chốt số dư này? Các báo cáo sau sẽ tính lại số dư đầu kỳ.')) return;
+                            try {
+                              await cashflowApi.deleteBaseline(c.id);
+                              toast('Đã xoá bản chốt số dư', 'success');
+                              load();
+                            } catch (e) {
+                              toast(e?.response?.data?.message || 'Xoá thất bại', 'error');
+                            }
+                          }}
+                          className={`flex-shrink-0 p-1.5 rounded-lg hover:bg-white/50 dark:hover:bg-black/20 ${fg}`}
+                          title="Xoá bản chốt số dư này"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                    {isBackdated ? (
+                      <p className="text-xs text-indigo-600 dark:text-indigo-300 mt-0.5">
+                        Tiền mặt: <b>{fmtVND(c.cashCounted)}</b>
+                        {c.banks?.length > 0 && <> · {c.banks.map(b => `${b.name}: ${fmtVND(b.balance)}`).join(' · ')}</>}
+                        {c.reason && <> — <i>{c.reason.replace('[Chốt số dư đầu kỳ]', '').trim()}</i></>}
+                      </p>
+                    ) : c.matched ? (
+                      <p className="text-xs text-emerald-600 dark:text-emerald-300 mt-0.5">{t('production', 'cash_matched')}</p>
+                    ) : (
+                      <p className="text-xs text-red-600 dark:text-red-300 mt-0.5">
+                        {t('production', 'cash_mismatch_inline', { cash: fmtVND(c.cashCounted), reason: c.reason })}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -236,6 +349,13 @@ export default function OwnerCashflowPage() {
       )}
 
       {showConfirm && <ConfirmModal onClose={() => setShowConfirm(false)} onDone={() => { setShowConfirm(false); load(); }} />}
+
+      {showSetOpening && (
+        <SetOpeningBalanceModal
+          onClose={() => setShowSetOpening(false)}
+          onDone={() => { setShowSetOpening(false); load(); }}
+        />
+      )}
 
       {showXlsxModal && (
         <ExportXlsxModal
@@ -740,6 +860,306 @@ function ConfirmModal({ onClose, onDone }) {
                 }`} />
             </div>
           </div>
+      </div>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Modal: Chốt (hoặc chỉnh) số dư của một THỜI ĐIỂM đã qua (chính xác tới giây).
+// ──────────────────────────────────────────────────────────────────────────────
+// Luồng:
+//   1) User chọn THỜI ĐIỂM chốt (ngày + giờ:phút:giây) qua DateTimePicker. Phải
+//      < now; mặc định = end-of-yesterday để hợp case "chốt đầu ngày hôm nay".
+//   2) Mỗi lần đổi thời điểm → gọi summary(X, X) lấy số HỆ THỐNG đang tính ở
+//      mốc đó → prefill tiền mặt + từng ngân hàng. User chỉ sửa cái cần đổi.
+//   3) Khi lưu: FE gửi {confirmedAt: X.getTime(), cashCounted, bankBalances,
+//      reason}. BE ghi baseline (matched=false) với reason "[Chốt số dư đầu kỳ]".
+//   4) Các truy vấn có from > confirmedAt sẽ dùng baseline này.
+// ══════════════════════════════════════════════════════════════════════════════
+function SetOpeningBalanceModal({ onClose, onDone }) {
+  const toast = useToast();
+  const { fmtCurrency } = useFmt();
+  const fmtVND = (n) => fmtCurrency(n);
+
+  // Mặc định: 00:00:00 của HÔM NAY — khi user chọn ngày khác trong calendar,
+  // giờ sẽ kế thừa 00:00:00 (khớp với "đầu ngày X" — case phổ biến nhất).
+  // Dùng 00:00:00 thay cho 23:59:59 ngày hôm trước để UX trực quan hơn:
+  //   · "Đầu ngày 01/08" → chọn 00:00:00 ngày 01/08 — khỏi phải lùi 1 ngày trong đầu.
+  //   · Mặt khác, do positionAt(T) tìm baseline với confirmedAt < T, baseline
+  //     tại 00:00:00 ngày 01/08 áp dụng cho mọi từ-ngày > 01/08 00:00:00 — nếu
+  //     muốn áp cho CHÍNH 01/08, phải chọn 23:59:59 ngày 31/07. Người dùng
+  //     được ghi chú rõ điều này trong hint bên dưới.
+  const [when, setWhen] = useState(() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d;
+  });
+  const [banks, setBanks] = useState([]);              // danh mục NH đang active
+  const [cash, setCash] = useState('');                 // string để nhập dấu phẩy
+  const [balances, setBalances] = useState({});         // { bankName: "123456" }
+  const [reason, setReason] = useState('');
+  const [loadingPrefill, setLoadingPrefill] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [sysOpening, setSysOpening] = useState(null);   // số HT đang tính — để so sánh
+  // Nếu user chọn trùng moment của 1 bản chốt đã có → chuyển modal sang chế độ
+  // "chỉnh" bản đó (upsert ở BE). Null = chưa có, tạo mới.
+  const [existing, setExisting] = useState(null);
+
+  // Thời điểm baseline user chọn (ms, chính xác tới giây).
+  // ─── Về -1ms khi gửi BE: ─────────────────────────────────────────────────
+  // positionAt(T) của BE tìm baseline với confirmedAt < T (strict less-than).
+  // User chọn 01/08 00:00:00 kỳ vọng baseline áp cho mọi báo cáo từ-ngày ≥ 01/08
+  // 00:00:00. Nếu gửi đúng 01/08 00:00:00 thì confirmedAt < 01/08 00:00:00 FAIL
+  // → baseline KHÔNG áp dụng cho opening của 01/08. Fix: trừ 1ms khi gửi để
+  // baseline nằm ngay TRƯỚC moment user chọn, do đó có hiệu lực từ CHÍNH moment
+  // user chọn trở đi. Các chỗ hiển thị "ngày hiệu lực" đã cộng bù +1ms sẵn.
+  const confirmedAtMs = useMemo(() => (when ? when.getTime() : null), [when]);
+
+  // 1) Nạp danh mục ngân hàng khi mở modal
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await bankApi.list();
+        setBanks(res.data?.data || res.data || []);
+      } catch { toast('Không tải được danh mục ngân hàng', 'error'); }
+    })();
+  }, []); // eslint-disable-line
+
+  // 2) Mỗi lần đổi thời điểm:
+  //    a) lấy số HT đang tính AT thời điểm đó → prefill (summary.opening).
+  //    b) kiểm có baseline đã tồn tại tại CHÍNH XÁC moment đã trừ 1ms chưa —
+  //       nếu có → modal chuyển sang chế độ CHỈNH, prefill thêm lý do + đổi
+  //       nút sang "Cập nhật". Dùng Promise.all để 2 request chạy song song.
+  useEffect(() => {
+    if (!confirmedAtMs) return;
+    setLoadingPrefill(true);
+    const savedConfirmedAt = confirmedAtMs - 1; // khớp với -1ms khi submit
+    Promise.all([
+      cashflowApi.summary(confirmedAtMs, confirmedAtMs).catch(() => null),
+      cashflowApi.baselineAt(savedConfirmedAt).catch(() => null),
+    ])
+      .then(([sumRes, atRes]) => {
+        const op = (sumRes?.data?.data || sumRes?.data || {}).opening;
+        if (op) {
+          setSysOpening(op);
+          setCash(String(Math.round(Number(op.cash) || 0)));
+          const next = {};
+          (op.banks || []).forEach(b => { next[b.name] = String(Math.round(Number(b.balance) || 0)); });
+          setBalances(next);
+        }
+        const found = atRes?.data?.data ?? atRes?.data ?? null;
+        setExisting(found);
+        // Nếu có bản chốt sẵn: prefill lý do (bỏ prefix "[Chốt số dư đầu kỳ] ")
+        // để user thấy chữ họ gõ lần trước, không phải prefix hệ thống.
+        if (found && typeof found.reason === 'string') {
+          setReason(found.reason.replace(/^\[Chốt số dư đầu kỳ\]\s*/, ''));
+        } else {
+          setReason('');
+        }
+      })
+      .finally(() => setLoadingPrefill(false));
+  }, [confirmedAtMs]);
+
+  const setBal = (name, v) => setBalances(p => ({ ...p, [name]: String(parseVND(v)) }));
+
+  const bankTotal = useMemo(
+    () => banks.reduce((s, b) => s + parseVND(balances[b.name] || 0), 0),
+    [banks, balances]
+  );
+  const grandTotal = parseVND(cash) + bankTotal;
+
+  const submit = async () => {
+    if (!confirmedAtMs) { toast('Chọn thời điểm chốt', 'error'); return; }
+    if (confirmedAtMs >= Date.now()) {
+      toast('Thời điểm chốt phải nằm trong quá khứ.', 'error'); return;
+    }
+    if (!reason.trim()) { toast('Vui lòng nhập lý do', 'error'); return; }
+    const bankBalances = {};
+    banks.forEach(b => { bankBalances[b.name] = parseVND(balances[b.name] || 0); });
+    setSaving(true);
+    try {
+      await cashflowApi.setBaseline({
+        // -1ms để baseline có hiệu lực từ CHÍNH moment user chọn (xem comment
+        // ở confirmedAtMs). BE dùng `confirmedAt < T` strict, nên baseline
+        // nằm ngay trước moment chốt sẽ được áp cho mọi báo cáo từ moment đó.
+        confirmedAt: confirmedAtMs - 1,
+        cashCounted: parseVND(cash),
+        bankBalances,
+        reason: reason.trim(),
+      });
+      toast(existing ? 'Đã cập nhật bản chốt số dư' : 'Đã chốt số dư đầu kỳ', 'success');
+      onDone();
+    } catch (e) {
+      toast(e?.response?.data?.message || 'Lưu thất bại', 'error');
+      setSaving(false);
+    }
+  };
+
+  // Gợi ý "lệch so với hệ thống" cho từng ô — người dùng thấy ngay mình đang nắn
+  // từ số nào sang số nào.
+  const sysCash = sysOpening ? Math.round(Number(sysOpening.cash) || 0) : null;
+  const sysBankOf = (name) => {
+    if (!sysOpening) return null;
+    const row = (sysOpening.banks || []).find(b => b.name === name);
+    return row ? Math.round(Number(row.balance) || 0) : 0;
+  };
+  const cashDelta = sysCash != null ? parseVND(cash) - sysCash : 0;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <div className="bg-surface rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col">
+        <div className="flex items-center justify-between p-5 border-b border-hairline">
+          <div className="flex items-center gap-2">
+            <CalendarCheck size={20} className="text-indigo-500" />
+            <div>
+              <h2 className="text-lg font-bold text-ink">Chốt số dư đầu kỳ</h2>
+              <p className="text-xs text-muted">Nắn số dư ĐẦU của một ngày đã qua — khớp sổ sách tay.</p>
+            </div>
+          </div>
+          <button onClick={onClose} className="p-2 rounded-xl hover:bg-canvas text-muted"><X size={20} /></button>
+        </div>
+
+        <div className="overflow-y-auto flex-1 p-5 space-y-4">
+          {/* Thời điểm hiệu lực — ngày + giờ:phút:giây, không chọn được tương lai */}
+          <div>
+            <label className="block text-sm font-semibold text-ink mb-1.5">
+              Thời điểm chốt số dư <span className="text-red-500">*</span>
+            </label>
+            {/* maxDate = now để không cho chọn tương lai; không đặt minDate
+                để cho phép lùi về bất kỳ mốc nào trong quá khứ. showSeconds
+                để chọn chính xác tới giây — ví dụ "23:59:59 31/07" để chốt
+                đầu ngày 01/08 chính xác. */}
+            <DateTimePicker
+              value={when}
+              onChange={setWhen}
+              maxDate={new Date()}
+              showSeconds
+              placeholder="Chọn thời điểm chốt..."
+            />
+            <p className="text-[11px] text-muted mt-1">
+              Số bạn chốt có hiệu lực từ <b>chính thời điểm này</b> trở đi. Ví dụ
+              muốn chốt "đầu ngày 01/08" → chọn <b>00:00:00 ngày 01/08</b>; mọi báo
+              cáo có "từ ngày" ≥ 01/08 sẽ dùng số bạn chốt làm đầu kỳ.
+            </p>
+            {/* Chip báo "đang chỉnh bản chốt sẵn có" khi user chọn trùng moment
+                với 1 baseline đã tồn tại. BE upsert theo confirmedAt nên lần
+                save sẽ cập nhật bản cũ (giữ ID), không tạo bản mới. */}
+            {existing && (
+              <div className="mt-2 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 p-2.5 flex items-start gap-2">
+                <AlertTriangle size={14} className="text-amber-600 dark:text-amber-300 mt-0.5 flex-shrink-0" />
+                <div className="flex-1 min-w-0 text-xs">
+                  <p className="font-bold text-amber-800 dark:text-amber-200">
+                    Đang chỉnh bản chốt sẵn có
+                  </p>
+                  <p className="text-amber-700 dark:text-amber-200/90 mt-0.5">
+                    Tại thời điểm này đã có 1 bản chốt do <b>{existing.confirmedByName}</b>.
+                    Lưu sẽ CẬP NHẬT bản này (không tạo thêm bản mới).
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Tiền mặt */}
+          <div>
+            <label className="block text-sm font-semibold text-ink mb-1.5 flex items-center gap-1.5">
+              <Wallet size={14} className="text-emerald-600 dark:text-emerald-300" /> Tiền mặt (TK 111)
+            </label>
+            <div className="relative">
+              <input type="text" inputMode="numeric"
+                value={cash ? nf(parseVND(cash)) : ''}
+                onChange={e => setCash(String(parseVND(e.target.value)))}
+                placeholder={loadingPrefill ? 'Đang tải số hiện tại…' : '0'}
+                disabled={loadingPrefill}
+                className="w-full px-3 py-2 pr-10 rounded-xl border border-line bg-surface text-sm text-right tabular-nums focus:outline-none focus:border-indigo-400 disabled:opacity-60" />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted">đ</span>
+            </div>
+            {sysCash != null && (
+              <p className="text-[11px] text-muted mt-1">
+                Hệ thống đang tính: <b className="tabular-nums">{fmtVND(sysCash)}</b>
+                {cashDelta !== 0 && (
+                  <> · <span className={cashDelta > 0 ? 'text-emerald-600' : 'text-red-500'}>
+                    {cashDelta > 0 ? '+' : ''}{nf(cashDelta)} đ
+                  </span></>
+                )}
+              </p>
+            )}
+          </div>
+
+          {/* Từng ngân hàng */}
+          <div>
+            <label className="block text-sm font-semibold text-ink mb-1.5 flex items-center gap-1.5">
+              <Landmark size={14} className="text-sky-600 dark:text-sky-300" /> Số dư từng ngân hàng (TK 112)
+            </label>
+            <p className="text-[11px] text-muted mb-2">
+              Mỗi ngân hàng là một dòng. Giữ nguyên số đang hiển thị (đã prefill) nếu không muốn đổi.
+            </p>
+            <div className="space-y-2">
+              {banks.map(b => {
+                const sys = sysBankOf(b.name);
+                const cur = parseVND(balances[b.name] || 0);
+                const delta = sys != null ? cur - sys : 0;
+                return (
+                  <div key={b.id || b.name} className="rounded-xl border border-line p-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm text-ink-2 w-32 flex-shrink-0 truncate">{b.name}</span>
+                      <div className="relative flex-1 min-w-0">
+                        <input type="text" inputMode="numeric"
+                          value={balances[b.name] ? nf(parseVND(balances[b.name])) : ''}
+                          onChange={e => setBal(b.name, e.target.value)}
+                          placeholder={loadingPrefill ? 'Đang tải…' : '0'}
+                          disabled={loadingPrefill}
+                          className="w-full px-3 py-2 pr-7 rounded-lg border border-line bg-surface text-sm text-right tabular-nums focus:outline-none focus:border-indigo-400 disabled:opacity-60" />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted">đ</span>
+                      </div>
+                    </div>
+                    {sys != null && (
+                      <p className="text-[11px] text-muted mt-1 ml-32 pl-2">
+                        Hệ thống: <b className="tabular-nums">{fmtVND(sys)}</b>
+                        {delta !== 0 && (
+                          <> · <span className={delta > 0 ? 'text-emerald-600' : 'text-red-500'}>
+                            {delta > 0 ? '+' : ''}{nf(delta)} đ
+                          </span></>
+                        )}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+              {banks.length === 0 && <p className="text-xs text-muted">Chưa có ngân hàng.</p>}
+            </div>
+          </div>
+
+          {/* Tổng kiểm tra */}
+          <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-100 dark:border-indigo-500/18">
+            <span className="text-sm font-semibold text-indigo-800 dark:text-indigo-300">Tổng đầu kỳ sẽ chốt</span>
+            <span className="text-base font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">{fmtVND(grandTotal)}</span>
+          </div>
+
+          {/* Lý do */}
+          <div>
+            <label className="block text-sm font-semibold text-ink mb-1.5">
+              Lý do <span className="text-red-500">*</span>
+            </label>
+            <textarea value={reason} onChange={e => setReason(e.target.value)} rows={2}
+              placeholder="VD: Chốt lại số dư đầu tháng 8 theo quyết toán tay của kế toán trưởng."
+              className="w-full px-3 py-2 rounded-xl border border-line bg-surface text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300/40" />
+          </div>
+        </div>
+
+        <div className="p-5 border-t border-hairline flex gap-3">
+          <button onClick={onClose}
+            className="flex-1 py-3 rounded-xl border border-hairline-2 text-sm font-semibold text-muted hover:bg-canvas transition">
+            Huỷ
+          </button>
+          <button onClick={submit} disabled={saving || loadingPrefill}
+            className={`flex-1 py-3 rounded-xl text-white text-sm font-bold transition disabled:opacity-50 ${
+              existing ? 'bg-amber-500 hover:bg-amber-600' : 'bg-indigo-500 hover:bg-indigo-600'
+            }`}>
+            {saving ? 'Đang lưu…' : existing ? 'Cập nhật bản chốt' : 'Chốt số dư'}
+          </button>
+        </div>
       </div>
     </div>
   );

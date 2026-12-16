@@ -1,6 +1,12 @@
 // src/components/ui/DateTimePicker.jsx
-// Custom DateTime Picker — no native browser picker
-// Props: value (Date|null), onChange(Date), minDate (Date, default: now)
+// Custom DateTime Picker — no native browser picker.
+// Props:
+//   value        : Date | null        — giá trị hiện tại
+//   onChange     : (Date) => void     — callback khi đổi
+//   minDate      : Date | null        — mốc dưới; null = không chặn (mặc định null)
+//   maxDate      : Date | null        — mốc trên; null = không chặn (mặc định null)
+//   showSeconds  : boolean            — hiện thêm cột giây trong clock (mặc định false)
+//   placeholder  : string             — text khi value null
 import { useState, useEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
 import { useLang } from '../../context/LangContext';
@@ -19,10 +25,15 @@ function isBeforeDay(a, b) {
   const bb = new Date(b.getFullYear(), b.getMonth(), b.getDate());
   return aa < bb;
 }
+function isAfterDay(a, b) {
+  const aa = new Date(a.getFullYear(), a.getMonth(), a.getDate());
+  const bb = new Date(b.getFullYear(), b.getMonth(), b.getDate());
+  return aa > bb;
+}
 function pad(n) { return String(n).padStart(2, '0'); }
 
 // ─── Calendar Grid ────────────────────────────────────────────────────────────
-function CalendarGrid({ viewDate, selected, minDate, onSelect, days }) {
+function CalendarGrid({ viewDate, selected, minDate, maxDate, onSelect, days }) {
   const year = viewDate.getFullYear();
   const month = viewDate.getMonth();
   const firstDay = new Date(year, month, 1).getDay();
@@ -45,15 +56,18 @@ function CalendarGrid({ viewDate, selected, minDate, onSelect, days }) {
           if (!date) return <div key={idx} />;
           const isToday = isSameDay(date, today);
           const isSelected = selected && isSameDay(date, selected);
-          const isPast = minDate && isBeforeDay(date, minDate);
+          // Chỉ chặn khi caller truyền minDate/maxDate — null = không giới hạn.
+          const tooEarly = !!(minDate && isBeforeDay(date, minDate));
+          const tooLate  = !!(maxDate && isAfterDay(date, maxDate));
+          const disabled = tooEarly || tooLate;
           return (
-            <button key={idx} onClick={() => !isPast && onSelect(date)} disabled={isPast}
+            <button key={idx} onClick={() => !disabled && onSelect(date)} disabled={disabled}
               className={[
                 'h-8 w-8 mx-auto rounded-lg text-xs font-medium transition-all',
-                isPast ? 'text-faint cursor-not-allowed' : 'cursor-pointer',
+                disabled ? 'text-faint cursor-not-allowed' : 'cursor-pointer',
                 isSelected ? 'bg-gold text-white font-bold shadow-sm hover:bg-gold-strong' : '',
                 isToday && !isSelected ? 'border border-gold text-gold' : '',
-                !isSelected && !isToday && !isPast ? 'text-ink hover:bg-gold-tint' : '',
+                !isSelected && !isToday && !disabled ? 'text-ink hover:bg-gold-tint' : '',
               ].join(' ')}>
               {date.getDate()}
             </button>
@@ -65,11 +79,19 @@ function CalendarGrid({ viewDate, selected, minDate, onSelect, days }) {
 }
 
 // ─── Time Scroll Picker ────────────────────────────────────────────────────────
-function TimePicker({ hour, minute, onChangeHour, onChangeMinute, labelHour, labelMinute }) {
+// Khi showSeconds=true: 3 cột (giờ : phút : giây), mỗi cột bằng 1/3 width.
+// Khi showSeconds=false: 2 cột (giờ : phút) — giữ nguyên hành vi cũ.
+function TimePicker({
+  hour, minute, second = 0, showSeconds = false,
+  onChangeHour, onChangeMinute, onChangeSecond,
+  labelHour, labelMinute, labelSecond,
+}) {
   const hours = Array.from({ length: 24 }, (_, i) => i);
   const minutes = Array.from({ length: 60 }, (_, i) => i);
+  const seconds = Array.from({ length: 60 }, (_, i) => i);
   const hourRef = useRef(null);
   const minRef = useRef(null);
+  const secRef = useRef(null);
 
   useEffect(() => {
     setTimeout(() => {
@@ -84,6 +106,14 @@ function TimePicker({ hour, minute, onChangeHour, onChangeMinute, labelHour, lab
       el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }, 50);
   }, [minute]);
+
+  useEffect(() => {
+    if (!showSeconds) return;
+    setTimeout(() => {
+      const el = secRef.current?.children[second];
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 50);
+  }, [second, showSeconds]);
 
   return (
     <div className="flex gap-2 h-full">
@@ -116,6 +146,24 @@ function TimePicker({ hour, minute, onChangeHour, onChangeMinute, labelHour, lab
           ))}
         </div>
       </div>
+      {showSeconds && (
+        <>
+          <div className="flex items-center text-faint font-bold text-lg select-none">:</div>
+          <div className="flex-1 flex flex-col">
+            <p className="text-[10px] font-bold text-muted uppercase tracking-wider text-center mb-1.5">{labelSecond}</p>
+            <div ref={secRef} className="flex-1 overflow-y-auto space-y-0.5"
+              style={{ maxHeight: 190, scrollbarWidth: 'thin' }}>
+              {seconds.map(s => (
+                <button key={s} onClick={() => onChangeSecond && onChangeSecond(s)}
+                  className={`w-full py-1.5 rounded-lg text-xs font-medium transition-colors
+                    ${s === second ? 'bg-gold text-white font-bold' : 'text-ink-2 hover:bg-surface-2'}`}>
+                  {pad(s)}
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -125,6 +173,8 @@ export default function DateTimePicker({
   value,
   onChange,
   minDate,
+  maxDate,
+  showSeconds = false,
   placeholder,
 }) {
   const { t, lang } = useLang();
@@ -137,7 +187,12 @@ export default function DateTimePicker({
   const triggerRef = useRef(null);
   const dropdownRef = useRef(null);
   const [dropPos, setDropPos] = useState({ top: 0, left: 0, width: 300 });
-  const min = minDate || new Date();
+  // Cả 2 bound là NULLABLE. Null = không giới hạn phía đó. Caller cũ (POS,
+  // DraftOrders, SaveDraft) đều truyền minDate={new Date()} tường minh nên
+  // đổi default không gãy; caller mới (chốt số dư đầu kỳ) truyền maxDate=now
+  // để cấm chọn tương lai.
+  const min = minDate || null;
+  const max = maxDate || null;
 
   const defaultPlaceholder = placeholder || t('common', 'choose_date');
   const days = lang === 'vi' ? DAYS_VI : DAYS_EN;
@@ -176,54 +231,48 @@ export default function DateTimePicker({
   }, [value]);
 
   const selected = value;
-  const h = selected ? selected.getHours() : Math.max(new Date().getHours() + 1, 0);
+  const h = selected ? selected.getHours() : new Date().getHours();
   const m = selected ? selected.getMinutes() : 0;
+  const sec = selected ? selected.getSeconds() : 0;
 
-  const setTime = (hour, minute) => {
+  // Giữ giá trị đưa ra trong [min, max] — clamp về bound gần nhất nếu lố.
+  const clamp = (d) => {
+    if (min && d < min) return new Date(min);
+    if (max && d > max) return new Date(max);
+    return d;
+  };
+
+  const setTime = (hour, minute, secondV) => {
     const base = selected ? new Date(selected) : new Date();
-    base.setHours(hour, minute, 0, 0);
-    if (base <= min) {
-      const safe = new Date(min);
-      safe.setMinutes(safe.getMinutes() + 1, 0, 0);
-      onChange(safe);
-      return;
-    }
-    onChange(base);
+    base.setHours(hour, minute, showSeconds ? (secondV ?? sec) : 0, 0);
+    onChange(clamp(base));
   };
 
   const handleSelectDay = (date) => {
     const next = new Date(date);
-    next.setHours(h, m, 0, 0);
-    if (next <= min) {
-      const safe = new Date(min);
-      safe.setDate(date.getDate());
-      safe.setMonth(date.getMonth());
-      safe.setFullYear(date.getFullYear());
-      safe.setMinutes(safe.getMinutes() + 1, 0, 0);
-      onChange(safe);
-    } else {
-      onChange(next);
-    }
+    next.setHours(h, m, showSeconds ? sec : 0, 0);
+    onChange(clamp(next));
     setTab('time');
   };
 
   const quickSet = (offsetHours) => {
     const d = new Date();
     d.setHours(d.getHours() + offsetHours, 0, 0, 0);
-    onChange(d);
+    onChange(clamp(d));
     setViewDate(new Date(d.getFullYear(), d.getMonth(), 1));
     setOpen(false);
   };
 
+  // Format: "dd/MM/yyyy  HH:mm" hoặc "dd/MM/yyyy  HH:mm:ss" khi showSeconds.
   const displayValue = selected
-    ? `${pad(selected.getDate())}/${pad(selected.getMonth()+1)}/${selected.getFullYear()}  ${pad(selected.getHours())}:${pad(selected.getMinutes())}`
+    ? `${pad(selected.getDate())}/${pad(selected.getMonth()+1)}/${selected.getFullYear()}  ${pad(selected.getHours())}:${pad(selected.getMinutes())}${showSeconds ? ':' + pad(selected.getSeconds()) : ''}`
     : '';
 
   const tabCalendarLabel = selected
     ? `${pad(selected.getDate())} ${monthLabel(selected.getMonth())}`
     : t('common', 'choose_date_icon');
   const tabTimeLabel = selected
-    ? `${pad(h)}:${pad(m)}`
+    ? `${pad(h)}:${pad(m)}${showSeconds ? ':' + pad(sec) : ''}`
     : t('common', 'choose_time_icon');
 
   return (
@@ -241,8 +290,8 @@ export default function DateTimePicker({
         <div
           ref={dropdownRef}
           className="fixed bg-surface rounded-2xl shadow-2xl border border-line-soft z-[9999] overflow-hidden"
-          // style={{ top: dropPos.top, left: dropPos.left, width: dropPos.width }}>
-          style={{ bottom: 0, left: dropPos.left, width: dropPos.width }}>
+          // Vị trí tính trong handleOpen: dưới input nếu đủ chỗ, không thì lên trên.
+          style={{ top: dropPos.top, left: dropPos.left, width: dropPos.width }}>
 
           {/* Tab bar */}
           <div className="flex border-b border-line-soft bg-surface">
@@ -280,7 +329,7 @@ export default function DateTimePicker({
                   <ChevronRight size={15} />
                 </button>
               </div>
-              <CalendarGrid viewDate={viewDate} selected={selected} minDate={min} onSelect={handleSelectDay} days={days} />
+              <CalendarGrid viewDate={viewDate} selected={selected} minDate={min} maxDate={max} onSelect={handleSelectDay} days={days} />
             </div>
           )}
 
@@ -288,11 +337,14 @@ export default function DateTimePicker({
           {tab === 'time' && (
             <div className="px-3 pt-2 pb-1" style={{ height: 240 }}>
               <TimePicker
-                hour={h} minute={m}
-                onChangeHour={(newH) => setTime(newH, m)}
-                onChangeMinute={(newM) => setTime(h, newM)}
+                hour={h} minute={m} second={sec}
+                showSeconds={showSeconds}
+                onChangeHour={(newH) => setTime(newH, m, sec)}
+                onChangeMinute={(newM) => setTime(h, newM, sec)}
+                onChangeSecond={(newS) => setTime(h, m, newS)}
                 labelHour={t('common', 'hour')}
                 labelMinute={t('common', 'minute')}
+                labelSecond="Giây"
               />
             </div>
           )}
