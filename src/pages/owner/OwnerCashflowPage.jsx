@@ -905,6 +905,10 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
   // Nếu user chọn trùng moment của 1 bản chốt đã có → chuyển modal sang chế độ
   // "chỉnh" bản đó (upsert ở BE). Null = chưa có, tạo mới.
   const [existing, setExisting] = useState(null);
+  // Baseline khác trong cửa sổ ±30 ngày quanh moment user chọn — vi phạm ràng
+  // buộc "mỗi lần chốt cách nhau ≥ 30 ngày". Null = không có conflict.
+  // (Upsert không tính conflict vì không tạo bản mới.)
+  const [conflict, setConflict] = useState(null);
 
   // Thời điểm baseline user chọn (ms, chính xác tới giây).
   // ─── Về -1ms khi gửi BE: ─────────────────────────────────────────────────
@@ -926,11 +930,11 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
     })();
   }, []); // eslint-disable-line
 
-  // 2) Mỗi lần đổi thời điểm:
-  //    a) lấy số HT đang tính AT thời điểm đó → prefill (summary.opening).
-  //    b) kiểm có baseline đã tồn tại tại CHÍNH XÁC moment đã trừ 1ms chưa —
-  //       nếu có → modal chuyển sang chế độ CHỈNH, prefill thêm lý do + đổi
-  //       nút sang "Cập nhật". Dùng Promise.all để 2 request chạy song song.
+  // 2) Mỗi lần đổi thời điểm (3 request song song):
+  //    a) summary(T, T)        → opening để prefill cash + từng ngân hàng
+  //    b) baselineAt(T - 1)    → bản chốt sẵn tại CHÍNH XÁC moment này (upsert)
+  //    c) baselineConflict(T-1)→ bản chốt khác trong cửa sổ ±30 ngày (ràng buộc)
+  //    Chế độ upsert MIỄN check conflict (cùng moment thì không "cách nhau").
   useEffect(() => {
     if (!confirmedAtMs) return;
     setLoadingPrefill(true);
@@ -938,8 +942,9 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
     Promise.all([
       cashflowApi.summary(confirmedAtMs, confirmedAtMs).catch(() => null),
       cashflowApi.baselineAt(savedConfirmedAt).catch(() => null),
+      cashflowApi.baselineConflict(savedConfirmedAt).catch(() => null),
     ])
-      .then(([sumRes, atRes]) => {
+      .then(([sumRes, atRes, confRes]) => {
         const op = (sumRes?.data?.data || sumRes?.data || {}).opening;
         if (op) {
           setSysOpening(op);
@@ -950,13 +955,14 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
         }
         const found = atRes?.data?.data ?? atRes?.data ?? null;
         setExisting(found);
-        // Nếu có bản chốt sẵn: prefill lý do (bỏ prefix "[Chốt số dư đầu kỳ] ")
-        // để user thấy chữ họ gõ lần trước, không phải prefix hệ thống.
         if (found && typeof found.reason === 'string') {
           setReason(found.reason.replace(/^\[Chốt số dư đầu kỳ\]\s*/, ''));
         } else {
           setReason('');
         }
+        // Upsert không có khái niệm conflict với chính nó — set null.
+        const conf = found ? null : (confRes?.data?.data ?? confRes?.data ?? null);
+        setConflict(conf);
       })
       .finally(() => setLoadingPrefill(false));
   }, [confirmedAtMs]);
@@ -973,6 +979,10 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
     if (!confirmedAtMs) { toast('Chọn thời điểm chốt', 'error'); return; }
     if (confirmedAtMs >= Date.now()) {
       toast('Thời điểm chốt phải nằm trong quá khứ.', 'error'); return;
+    }
+    // Phòng hờ: UI đã disable nút khi conflict, nhưng chặn lần nữa kẻo race.
+    if (conflict && !existing) {
+      toast('Vi phạm ràng buộc 30 ngày — chọn thời điểm khác.', 'error'); return;
     }
     if (!reason.trim()) { toast('Vui lòng nhập lý do', 'error'); return; }
     const bankBalances = {};
@@ -1059,6 +1069,28 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
                 </div>
               </div>
             )}
+            {/* Ràng buộc 30 ngày: có bản chốt khác trong cửa sổ ±30 ngày → chặn
+                tạo mới. Upsert (existing != null) đã loại trước ở useEffect. */}
+            {conflict && (() => {
+              const effective = new Date((conflict.confirmedAt || 0) + 1);
+              const effStr = `${String(effective.getHours()).padStart(2,'0')}:${String(effective.getMinutes()).padStart(2,'0')}:${String(effective.getSeconds()).padStart(2,'0')} ${String(effective.getDate()).padStart(2,'0')}/${String(effective.getMonth()+1).padStart(2,'0')}/${effective.getFullYear()}`;
+              const diffDays = Math.abs((conflict.confirmedAt || 0) + 1 - confirmedAtMs) / 86400000;
+              return (
+                <div className="mt-2 rounded-xl border-2 border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/10 p-2.5 flex items-start gap-2">
+                  <AlertTriangle size={14} className="text-rose-600 dark:text-rose-300 mt-0.5 flex-shrink-0" />
+                  <div className="flex-1 min-w-0 text-xs">
+                    <p className="font-bold text-rose-700 dark:text-rose-300">
+                      Vi phạm ràng buộc 30 ngày
+                    </p>
+                    <p className="text-rose-700 dark:text-rose-300 mt-0.5">
+                      Đã có bản chốt vào <b>{effStr}</b> (cách <b>{diffDays.toFixed(1)} ngày</b>) do {conflict.confirmedByName}.
+                      Mỗi lần chốt phải cách nhau <b>≥ 30 ngày</b>. Hãy chọn thời điểm khác,
+                      hoặc xoá bản chốt cũ nếu muốn thay bằng bản mới ở moment gần đó.
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Tiền mặt */}
@@ -1153,11 +1185,17 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
             className="flex-1 py-3 rounded-xl border border-hairline-2 text-sm font-semibold text-muted hover:bg-canvas transition">
             Huỷ
           </button>
-          <button onClick={submit} disabled={saving || loadingPrefill}
-            className={`flex-1 py-3 rounded-xl text-white text-sm font-bold transition disabled:opacity-50 ${
-              existing ? 'bg-amber-500 hover:bg-amber-600' : 'bg-indigo-500 hover:bg-indigo-600'
-            }`}>
-            {saving ? 'Đang lưu…' : existing ? 'Cập nhật bản chốt' : 'Chốt số dư'}
+          <button onClick={submit} disabled={saving || loadingPrefill || !!conflict}
+            className={`flex-1 py-3 rounded-xl text-white text-sm font-bold transition disabled:opacity-50 disabled:cursor-not-allowed ${
+              conflict ? 'bg-rose-400'
+                : existing ? 'bg-amber-500 hover:bg-amber-600'
+                : 'bg-indigo-500 hover:bg-indigo-600'
+            }`}
+            title={conflict ? 'Vi phạm ràng buộc 30 ngày — chọn thời điểm khác' : ''}>
+            {saving ? 'Đang lưu…'
+              : conflict ? 'Không thể lưu (vi phạm 30 ngày)'
+              : existing ? 'Cập nhật bản chốt'
+              : 'Chốt số dư'}
           </button>
         </div>
       </div>

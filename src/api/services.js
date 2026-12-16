@@ -434,6 +434,11 @@ export const cashflowApi = {
    * chốt sẵn khi user đổi "Thời điểm chốt số dư". data=null nếu chưa có.
    */
   baselineAt: (atMs) => api.get('/api/cashflow/baseline/at', { params: { at: atMs } }),
+  /**
+   * Preflight ràng buộc 30 ngày: bản chốt gần nhất trong cửa sổ ±30 ngày quanh
+   * {@code at} (loại trừ bản tại chính xác {@code at}). data=null nếu không có.
+   */
+  baselineConflict: (atMs) => api.get('/api/cashflow/baseline/conflict', { params: { at: atMs } }),
   report: (from, to) =>
     api.get('/api/cashflow/report', { params: { from, to }, responseType: 'blob' }),
   /**
