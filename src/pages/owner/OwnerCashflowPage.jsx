@@ -299,7 +299,12 @@ export default function OwnerCashflowPage() {
                           : c.matched ? <CheckCircle size={14} />
                           : <AlertTriangle size={14} />}
                         {isBackdated
-                          ? <>Chốt số dư đầu kỳ — hiệu lực {fmtDateTime(c.confirmedAt + 1)} · {c.confirmedByName}</>
+                          ? (() => {
+                              const accLabel = c.accountType === 'CASH' ? 'TK 111'
+                                : c.accountType === 'BANK' ? 'TK 112'
+                                : 'TK 111+112';
+                              return <>Chốt số dư đầu kỳ <span className="px-1.5 py-0.5 rounded-md bg-indigo-200/60 dark:bg-indigo-400/20 text-[10px] font-bold ml-1">{accLabel}</span> — hiệu lực {fmtDateTime(c.confirmedAt + 1)} · {c.confirmedByName}</>;
+                            })()
                           : t('production', 'cash_confirmed_at', { time: fmtDateTime(c.confirmedAt), name: c.confirmedByName })}
                       </p>
                       {/* Chỉ cho xoá baseline (matched=false); log "khớp" (matched=true) giữ làm chứng. */}
@@ -324,8 +329,8 @@ export default function OwnerCashflowPage() {
                     </div>
                     {isBackdated ? (
                       <p className="text-xs text-indigo-600 dark:text-indigo-300 mt-0.5">
-                        Tiền mặt: <b>{fmtVND(c.cashCounted)}</b>
-                        {c.banks?.length > 0 && <> · {c.banks.map(b => `${b.name}: ${fmtVND(b.balance)}`).join(' · ')}</>}
+                        {c.accountType !== 'BANK' && <>Tiền mặt: <b>{fmtVND(c.cashCounted)}</b></>}
+                        {c.banks?.length > 0 && <>{c.accountType !== 'BANK' && ' · '}{c.banks.map(b => `${b.name}: ${fmtVND(b.balance)}`).join(' · ')}</>}
                         {c.reason && <> — <i>{c.reason.replace('[Chốt số dư đầu kỳ]', '').trim()}</i></>}
                       </p>
                     ) : c.matched ? (
@@ -902,13 +907,23 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
   const [loadingPrefill, setLoadingPrefill] = useState(false);
   const [saving, setSaving] = useState(false);
   const [sysOpening, setSysOpening] = useState(null);   // số HT đang tính — để so sánh
-  // Nếu user chọn trùng moment của 1 bản chốt đã có → chuyển modal sang chế độ
-  // "chỉnh" bản đó (upsert ở BE). Null = chưa có, tạo mới.
   const [existing, setExisting] = useState(null);
-  // Baseline khác trong cửa sổ ±30 ngày quanh moment user chọn — vi phạm ràng
-  // buộc "mỗi lần chốt cách nhau ≥ 30 ngày". Null = không có conflict.
-  // (Upsert không tính conflict vì không tạo bản mới.)
   const [conflict, setConflict] = useState(null);
+  // TÀI KHOẢN chốt — 'CASH' = sổ 111 (tiền mặt + VCB + ACB), 'BANK' = sổ 112 (Vietin).
+  // Chốt 111 và 112 là 2 baseline ĐỘC LẬP: chốt 111 không ảnh hưởng 112 và ngược lại.
+  const [accountType, setAccountType] = useState('CASH');
+  // Helper: xét tên ngân hàng có phải Vietin không (khớp logic BE isVietin).
+  const isVietinName = (name) => {
+    if (!name) return false;
+    const norm = name.trim().toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+    return norm.includes('vietin');
+  };
+  // Danh mục ngân hàng thuộc đúng scope hiển thị trong modal
+  const banksInScope = useMemo(
+    () => banks.filter(b => isVietinName(b.name) === (accountType === 'BANK')),
+    [banks, accountType]
+  );
 
   // Thời điểm baseline user chọn (ms, chính xác tới giây).
   // ─── Về -1ms khi gửi BE: ─────────────────────────────────────────────────
@@ -930,10 +945,10 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
     })();
   }, []); // eslint-disable-line
 
-  // 2) Mỗi lần đổi thời điểm (3 request song song):
-  //    a) summary(T, T)        → opening để prefill cash + từng ngân hàng
-  //    b) baselineAt(T - 1)    → bản chốt sẵn tại CHÍNH XÁC moment này (upsert)
-  //    c) baselineConflict(T-1)→ bản chốt khác trong cửa sổ ±30 ngày (ràng buộc)
+  // 2) Mỗi lần đổi THỜI ĐIỂM hoặc TÀI KHOẢN (3 request song song):
+  //    a) summary(T, T)                 → opening để prefill cash + banks đúng scope
+  //    b) baselineAt(T-1, accountType)  → bản chốt sẵn cùng account (upsert)
+  //    c) baselineConflict(T-1, ...)    → bản chốt khác trong cửa sổ ±30 ngày
   //    Chế độ upsert MIỄN check conflict (cùng moment thì không "cách nhau").
   useEffect(() => {
     if (!confirmedAtMs) return;
@@ -941,16 +956,26 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
     const savedConfirmedAt = confirmedAtMs - 1; // khớp với -1ms khi submit
     Promise.all([
       cashflowApi.summary(confirmedAtMs, confirmedAtMs).catch(() => null),
-      cashflowApi.baselineAt(savedConfirmedAt).catch(() => null),
-      cashflowApi.baselineConflict(savedConfirmedAt).catch(() => null),
+      cashflowApi.baselineAt(savedConfirmedAt, accountType).catch(() => null),
+      cashflowApi.baselineConflict(savedConfirmedAt, accountType).catch(() => null),
     ])
       .then(([sumRes, atRes, confRes]) => {
         const op = (sumRes?.data?.data || sumRes?.data || {}).opening;
         if (op) {
           setSysOpening(op);
-          setCash(String(Math.round(Number(op.cash) || 0)));
+          // Prefill cash chỉ khi sheet 111 (sheet 112 không dùng cash).
+          if (accountType === 'CASH') {
+            setCash(String(Math.round(Number(op.cash) || 0)));
+          } else {
+            setCash('');
+          }
+          // Prefill ngân hàng chỉ những cái ĐÚNG SCOPE (Vietin cho 112, non-Vietin cho 111).
           const next = {};
-          (op.banks || []).forEach(b => { next[b.name] = String(Math.round(Number(b.balance) || 0)); });
+          (op.banks || []).forEach(b => {
+            const vt = isVietinName(b.name);
+            const inScope = vt === (accountType === 'BANK');
+            if (inScope) next[b.name] = String(Math.round(Number(b.balance) || 0));
+          });
           setBalances(next);
         }
         const found = atRes?.data?.data ?? atRes?.data ?? null;
@@ -960,20 +985,21 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
         } else {
           setReason('');
         }
-        // Upsert không có khái niệm conflict với chính nó — set null.
         const conf = found ? null : (confRes?.data?.data ?? confRes?.data ?? null);
         setConflict(conf);
       })
       .finally(() => setLoadingPrefill(false));
-  }, [confirmedAtMs]);
+  }, [confirmedAtMs, accountType]);
 
   const setBal = (name, v) => setBalances(p => ({ ...p, [name]: String(parseVND(v)) }));
 
+  // Tổng chỉ tính trên các NH THUỘC SCOPE của account đang chốt.
   const bankTotal = useMemo(
-    () => banks.reduce((s, b) => s + parseVND(balances[b.name] || 0), 0),
-    [banks, balances]
+    () => banksInScope.reduce((s, b) => s + parseVND(balances[b.name] || 0), 0),
+    [banksInScope, balances]
   );
-  const grandTotal = parseVND(cash) + bankTotal;
+  // Sheet 112 không có cash, chỉ cộng banks Vietin.
+  const grandTotal = (accountType === 'CASH' ? parseVND(cash) : 0) + bankTotal;
 
   const submit = async () => {
     if (!confirmedAtMs) { toast('Chọn thời điểm chốt', 'error'); return; }
@@ -985,8 +1011,10 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
       toast('Vi phạm ràng buộc 30 ngày — chọn thời điểm khác.', 'error'); return;
     }
     if (!reason.trim()) { toast('Vui lòng nhập lý do', 'error'); return; }
+    // Chỉ gửi các ngân hàng thuộc đúng SCOPE của account (111 → non-Vietin; 112 → Vietin).
+    // BE cũng tự filter lần nữa để đảm bảo, nhưng FE gửi gọn giúp payload sạch.
     const bankBalances = {};
-    banks.forEach(b => { bankBalances[b.name] = parseVND(balances[b.name] || 0); });
+    banksInScope.forEach(b => { bankBalances[b.name] = parseVND(balances[b.name] || 0); });
     setSaving(true);
     try {
       await cashflowApi.setBaseline({
@@ -994,11 +1022,15 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
         // ở confirmedAtMs). BE dùng `confirmedAt < T` strict, nên baseline
         // nằm ngay trước moment chốt sẽ được áp cho mọi báo cáo từ moment đó.
         confirmedAt: confirmedAtMs - 1,
-        cashCounted: parseVND(cash),
+        accountType,                                 // "CASH" (sổ 111) hoặc "BANK" (sổ 112)
+        cashCounted: accountType === 'CASH' ? parseVND(cash) : 0,
         bankBalances,
         reason: reason.trim(),
       });
-      toast(existing ? 'Đã cập nhật bản chốt số dư' : 'Đã chốt số dư đầu kỳ', 'success');
+      const accLabel = accountType === 'CASH' ? 'TK 111' : 'TK 112';
+      toast(existing
+        ? `Đã cập nhật bản chốt ${accLabel}`
+        : `Đã chốt số dư đầu kỳ ${accLabel}`, 'success');
       onDone();
     } catch (e) {
       toast(e?.response?.data?.message || 'Lưu thất bại', 'error');
@@ -1031,6 +1063,45 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
         </div>
 
         <div className="overflow-y-auto flex-1 p-5 space-y-4">
+          {/* Toggle tài khoản — 111 (tiền mặt + non-Vietin) hay 112 (Vietin).
+              Baseline của 2 account là độc lập: chốt 111 không ảnh hưởng 112. */}
+          <div>
+            <label className="block text-sm font-semibold text-ink mb-1.5">
+              Chốt cho tài khoản <span className="text-red-500">*</span>
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { key: 'CASH', label: 'TK 111 — Tiền mặt', desc: 'Tiền mặt + Vietcombank + ACB', icon: Wallet, color: 'emerald' },
+                { key: 'BANK', label: 'TK 112 — Ngân hàng', desc: 'VietinBank', icon: Landmark, color: 'sky' },
+              ].map(opt => {
+                const active = accountType === opt.key;
+                const Ico = opt.icon;
+                return (
+                  <button key={opt.key} type="button"
+                    onClick={() => setAccountType(opt.key)}
+                    className={`rounded-xl border-2 p-3 text-left transition ${
+                      active
+                        ? (opt.color === 'emerald'
+                            ? 'border-emerald-400 bg-emerald-50 dark:bg-emerald-500/10'
+                            : 'border-sky-400 bg-sky-50 dark:bg-sky-500/10')
+                        : 'border-line bg-surface hover:border-line-strong'
+                    }`}>
+                    <div className="flex items-center gap-2 mb-1">
+                      <Ico size={14} className={active ? (opt.color === 'emerald' ? 'text-emerald-600' : 'text-sky-600') : 'text-muted'} />
+                      <span className={`text-sm font-bold ${active ? 'text-ink' : 'text-ink-2'}`}>
+                        {opt.label}
+                      </span>
+                    </div>
+                    <p className={`text-[11px] ${active ? 'text-ink-2' : 'text-muted'}`}>{opt.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-muted mt-1">
+              2 tài khoản chốt <b>độc lập</b>: chốt 111 không ảnh hưởng báo cáo 112 và ngược lại.
+            </p>
+          </div>
+
           {/* Thời điểm hiệu lực — ngày + giờ:phút:giây, không chọn được tương lai */}
           <div>
             <label className="block text-sm font-semibold text-ink mb-1.5">
@@ -1060,11 +1131,11 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
                 <AlertTriangle size={14} className="text-amber-600 dark:text-amber-300 mt-0.5 flex-shrink-0" />
                 <div className="flex-1 min-w-0 text-xs">
                   <p className="font-bold text-amber-800 dark:text-amber-200">
-                    Đang chỉnh bản chốt sẵn có
+                    Đang chỉnh bản chốt sẵn có cho {accountType === 'CASH' ? 'TK 111' : 'TK 112'}
                   </p>
                   <p className="text-amber-700 dark:text-amber-200/90 mt-0.5">
-                    Tại thời điểm này đã có 1 bản chốt do <b>{existing.confirmedByName}</b>.
-                    Lưu sẽ CẬP NHẬT bản này (không tạo thêm bản mới).
+                    Tại thời điểm này đã có 1 bản chốt cho tài khoản này do <b>{existing.confirmedByName}</b>.
+                    Lưu sẽ CẬP NHẬT bản đó (không tạo thêm bản mới).
                   </p>
                 </div>
               </div>
@@ -1083,8 +1154,9 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
                       Vi phạm ràng buộc 30 ngày
                     </p>
                     <p className="text-rose-700 dark:text-rose-300 mt-0.5">
-                      Đã có bản chốt vào <b>{effStr}</b> (cách <b>{diffDays.toFixed(1)} ngày</b>) do {conflict.confirmedByName}.
-                      Mỗi lần chốt phải cách nhau <b>≥ 30 ngày</b>. Hãy chọn thời điểm khác,
+                      Đã có bản chốt {conflict.accountType === 'BOTH' ? '(đếm quỹ toàn bộ) ' : (conflict.accountType === 'CASH' ? 'TK 111 ' : conflict.accountType === 'BANK' ? 'TK 112 ' : '')}
+                      vào <b>{effStr}</b> (cách <b>{diffDays.toFixed(1)} ngày</b>) do {conflict.confirmedByName}.
+                      Mỗi lần chốt {accountType === 'CASH' ? 'TK 111' : 'TK 112'} phải cách nhau <b>≥ 30 ngày</b>. Hãy chọn thời điểm khác,
                       hoặc xoá bản chốt cũ nếu muốn thay bằng bản mới ở moment gần đó.
                     </p>
                   </div>
@@ -1093,42 +1165,49 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
             })()}
           </div>
 
-          {/* Tiền mặt */}
-          <div>
-            <label className="block text-sm font-semibold text-ink mb-1.5 flex items-center gap-1.5">
-              <Wallet size={14} className="text-emerald-600 dark:text-emerald-300" /> Tiền mặt (TK 111)
-            </label>
-            <div className="relative">
-              <input type="text" inputMode="numeric"
-                value={cash ? nf(parseVND(cash)) : ''}
-                onChange={e => setCash(String(parseVND(e.target.value)))}
-                placeholder={loadingPrefill ? 'Đang tải số hiện tại…' : '0'}
-                disabled={loadingPrefill}
-                className="w-full px-3 py-2 pr-10 rounded-xl border border-line bg-surface text-sm text-right tabular-nums focus:outline-none focus:border-indigo-400 disabled:opacity-60" />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted">đ</span>
+          {/* Tiền mặt — CHỈ hiện cho sheet 111 */}
+          {accountType === 'CASH' && (
+            <div>
+              <label className="block text-sm font-semibold text-ink mb-1.5 flex items-center gap-1.5">
+                <Wallet size={14} className="text-emerald-600 dark:text-emerald-300" /> Tiền mặt (TK 111)
+              </label>
+              <div className="relative">
+                <input type="text" inputMode="numeric"
+                  value={cash ? nf(parseVND(cash)) : ''}
+                  onChange={e => setCash(String(parseVND(e.target.value)))}
+                  placeholder={loadingPrefill ? 'Đang tải số hiện tại…' : '0'}
+                  disabled={loadingPrefill}
+                  className="w-full px-3 py-2 pr-10 rounded-xl border border-line bg-surface text-sm text-right tabular-nums focus:outline-none focus:border-indigo-400 disabled:opacity-60" />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted">đ</span>
+              </div>
+              {sysCash != null && (
+                <p className="text-[11px] text-muted mt-1">
+                  Hệ thống đang tính: <b className="tabular-nums">{fmtVND(sysCash)}</b>
+                  {cashDelta !== 0 && (
+                    <> · <span className={cashDelta > 0 ? 'text-emerald-600' : 'text-red-500'}>
+                      {cashDelta > 0 ? '+' : ''}{nf(cashDelta)} đ
+                    </span></>
+                  )}
+                </p>
+              )}
             </div>
-            {sysCash != null && (
-              <p className="text-[11px] text-muted mt-1">
-                Hệ thống đang tính: <b className="tabular-nums">{fmtVND(sysCash)}</b>
-                {cashDelta !== 0 && (
-                  <> · <span className={cashDelta > 0 ? 'text-emerald-600' : 'text-red-500'}>
-                    {cashDelta > 0 ? '+' : ''}{nf(cashDelta)} đ
-                  </span></>
-                )}
-              </p>
-            )}
-          </div>
+          )}
 
-          {/* Từng ngân hàng */}
+          {/* Từng ngân hàng — chỉ hiện các NH THUỘC SCOPE (111: non-Vietin; 112: Vietin) */}
           <div>
             <label className="block text-sm font-semibold text-ink mb-1.5 flex items-center gap-1.5">
-              <Landmark size={14} className="text-sky-600 dark:text-sky-300" /> Số dư từng ngân hàng (TK 112)
+              <Landmark size={14} className="text-sky-600 dark:text-sky-300" />
+              {accountType === 'CASH'
+                ? 'Số dư ngân hàng coi như tiền mặt (TK 111)'
+                : 'Số dư ngân hàng (TK 112)'}
             </label>
             <p className="text-[11px] text-muted mb-2">
-              Mỗi ngân hàng là một dòng. Giữ nguyên số đang hiển thị (đã prefill) nếu không muốn đổi.
+              {accountType === 'CASH'
+                ? 'Chỉ các ngân hàng KHÔNG phải Vietin (vd Vietcombank, ACB). Giữ nguyên số prefill nếu không muốn đổi.'
+                : 'Chỉ VietinBank (hoặc ngân hàng có "vietin" trong tên). Giữ nguyên số prefill nếu không muốn đổi.'}
             </p>
             <div className="space-y-2">
-              {banks.map(b => {
+              {banksInScope.map(b => {
                 const sys = sysBankOf(b.name);
                 const cur = parseVND(balances[b.name] || 0);
                 const delta = sys != null ? cur - sys : 0;
@@ -1159,7 +1238,13 @@ function SetOpeningBalanceModal({ onClose, onDone }) {
                   </div>
                 );
               })}
-              {banks.length === 0 && <p className="text-xs text-muted">Chưa có ngân hàng.</p>}
+              {banksInScope.length === 0 && (
+                <p className="text-xs text-muted">
+                  {accountType === 'CASH'
+                    ? 'Chưa có ngân hàng non-Vietin.'
+                    : 'Chưa có ngân hàng Vietin.'}
+                </p>
+              )}
             </div>
           </div>
 

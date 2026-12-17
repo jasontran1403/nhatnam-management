@@ -430,15 +430,17 @@ export const cashflowApi = {
   /** Xoá baseline đã chốt (chỉ bản matched=false). */
   deleteBaseline: (id) => api.delete(`/api/cashflow/baseline/${id}`),
   /**
-   * Tìm baseline tại CHÍNH XÁC moment {@code at} (ms) — FE dùng để detect bản
-   * chốt sẵn khi user đổi "Thời điểm chốt số dư". data=null nếu chưa có.
+   * Tìm baseline tại CHÍNH XÁC moment {@code at} VÀ đúng {@code accountType}
+   * ("CASH" cho sổ 111, "BANK" cho sổ 112). data=null nếu chưa có.
    */
-  baselineAt: (atMs) => api.get('/api/cashflow/baseline/at', { params: { at: atMs } }),
+  baselineAt: (atMs, accountType) => api.get('/api/cashflow/baseline/at',
+      { params: { at: atMs, accountType } }),
   /**
-   * Preflight ràng buộc 30 ngày: bản chốt gần nhất trong cửa sổ ±30 ngày quanh
-   * {@code at} (loại trừ bản tại chính xác {@code at}). data=null nếu không có.
+   * Preflight ràng buộc 30 ngày cho ĐÚNG account. Chốt 111 không chặn chốt 112
+   * và ngược lại, nhưng bản BOTH (đếm quỹ toàn bộ) chặn cả 2.
    */
-  baselineConflict: (atMs) => api.get('/api/cashflow/baseline/conflict', { params: { at: atMs } }),
+  baselineConflict: (atMs, accountType) => api.get('/api/cashflow/baseline/conflict',
+      { params: { at: atMs, accountType } }),
   report: (from, to) =>
     api.get('/api/cashflow/report', { params: { from, to }, responseType: 'blob' }),
   /**
