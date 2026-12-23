@@ -221,11 +221,36 @@ export default function AdminWarehouses() {
 }
 
 /**
+ * Mốc ngày đầu tiên có đơn/phiếu trên hệ thống (01/06/2026 giờ VN). Dùng để:
+ *   • Chặn người dùng chọn ngày bắt đầu nhỏ hơn mốc này (minDate của picker).
+ *   • Mặc định cho báo cáo tồn kho theo kỳ khi user không chọn gì (01/06/2026
+ *     → hôm nay).
+ *   • Backend cũng clamp lại — bảo đảm dù client gửi gì cũng không đi qua mốc.
+ */
+const MIN_REPORT_FROM_DATE = new Date(2026, 5, 1); // tháng 6 (0-indexed)
+
+/**
+ * Trả về khoảng thời gian mặc định cho báo cáo TỒN KHO THEO KỲ:
+ *   from = 00:00:00 ngày 01/06/2026
+ *   to   = 23:59:59.999 ngày hôm nay
+ */
+function defaultPeriodRange() {
+  const from = new Date(MIN_REPORT_FROM_DATE);
+  from.setHours(0, 0, 0, 0);
+  const to = new Date();
+  to.setHours(23, 59, 59, 999);
+  return { from: from.getTime(), to: to.getTime() };
+}
+
+/**
  * Modal "Xuất báo cáo kho" — 2 bước:
  *   Bước 1: phạm vi — 1 kho (chọn dropdown) hay tất cả kho.
- *   Bước 2: loại báo cáo — Tồn kho hiện tại / Lịch sử kho.
- *           Chọn "Lịch sử kho" sẽ hiện thêm bộ chọn khoảng thời gian (dùng
- *           DateRangePicker có sẵn, không dùng input date mặc định).
+ *   Bước 2: loại báo cáo — Tồn kho theo kỳ / Lịch sử kho.
+ *           - Tồn kho theo kỳ: BẮT BUỘC có khoảng thời gian; nếu user chưa chọn
+ *             thì mặc định 01/06/2026 → hôm nay. Picker chặn ngày trước
+ *             01/06/2026 (minDate). Báo cáo trả về 4 cột: Tồn đầu kỳ / Nhập /
+ *             Xuất / Tồn cuối kỳ.
+ *           - Lịch sử kho: như cũ, cần khoảng thời gian do user chọn.
  */
 function WarehouseReportModal({ open, warehouses, onClose }) {
   const toast = useToast();
@@ -233,17 +258,22 @@ function WarehouseReportModal({ open, warehouses, onClose }) {
   const [scope, setScope] = useState('ALL');          // ALL | SINGLE
   const [warehouseId, setWarehouseId] = useState('');
   const [reportType, setReportType] = useState('CURRENT_STOCK'); // CURRENT_STOCK | HISTORY
-  const [range, setRange] = useState({ from: null, to: null });
+  // Mặc định cho "Tồn kho theo kỳ" — fill sẵn 01/06/2026 → hôm nay để user
+  // thấy ngay báo cáo đang bao trùm khoảng nào, và có thể đổi nếu muốn.
+  const [periodRange, setPeriodRange] = useState(() => defaultPeriodRange());
+  // Lịch sử kho vẫn giữ hành vi cũ: bắt buộc user chọn tay (null ban đầu).
+  const [historyRange, setHistoryRange] = useState({ from: null, to: null });
   const [exporting, setExporting] = useState(false);
 
-  // Reset mỗi lần mở lại
+  // Reset mỗi lần mở lại — periodRange reset về mặc định ("hôm nay" cập nhật).
   useEffect(() => {
     if (open) {
       setStep(1);
       setScope('ALL');
       setWarehouseId('');
       setReportType('CURRENT_STOCK');
-      setRange({ from: null, to: null });
+      setPeriodRange(defaultPeriodRange());
+      setHistoryRange({ from: null, to: null });
       setExporting(false);
     }
   }, [open]);
@@ -251,19 +281,39 @@ function WarehouseReportModal({ open, warehouses, onClose }) {
   const activeWarehouses = (warehouses || []);
 
   const step1Valid = scope === 'ALL' || (scope === 'SINGLE' && !!warehouseId);
-  const needRange = reportType === 'HISTORY';
-  const step2Valid = !needRange || (range.from && range.to);
+  // Tồn kho theo kỳ dùng default khi user xoá, nên luôn hợp lệ. Lịch sử kho
+  // vẫn cần cả from & to.
+  const step2Valid = reportType === 'CURRENT_STOCK'
+    ? true
+    : !!(historyRange.from && historyRange.to);
+
+  // Clamp: không cho `from` nhỏ hơn mốc 01/06/2026, kể cả khi picker bị bypass.
+  const clampFrom = (ms) => {
+    const min = MIN_REPORT_FROM_DATE.getTime();
+    return ms != null && ms < min ? min : ms;
+  };
 
   const handleExport = async () => {
     if (!step2Valid) return;
     setExporting(true);
     try {
+      // Payload theo loại báo cáo. "Tồn kho theo kỳ" LUÔN kèm from/to.
+      let from = null, to = null;
+      if (reportType === 'CURRENT_STOCK') {
+        const r = (periodRange.from && periodRange.to) ? periodRange : defaultPeriodRange();
+        from = clampFrom(r.from);
+        to = r.to;
+      } else {
+        from = clampFrom(historyRange.from);
+        to = historyRange.to;
+      }
+
       const body = {
         reportType,
         scope,
         warehouseId: scope === 'SINGLE' ? Number(warehouseId) : null,
-        from: needRange ? range.from : null,
-        to: needRange ? range.to : null,
+        from,
+        to,
       };
       const res = await adminWarehouseApi.exportReport(body);
       const filename = filenameFromResponse(res)
@@ -280,6 +330,11 @@ function WarehouseReportModal({ open, warehouses, onClose }) {
   };
 
   const selectedWarehouseName = activeWarehouses.find(w => String(w.id) === String(warehouseId))?.name;
+
+  // Range hiện tại để in ở phần tóm tắt dưới bước 2.
+  const summaryRange = reportType === 'CURRENT_STOCK'
+    ? ((periodRange.from && periodRange.to) ? periodRange : defaultPeriodRange())
+    : historyRange;
 
   return (
     <Modal
@@ -355,8 +410,8 @@ function WarehouseReportModal({ open, warehouses, onClose }) {
               selected={reportType === 'CURRENT_STOCK'}
               onClick={() => setReportType('CURRENT_STOCK')}
               icon={Package}
-              title="Tồn kho hiện tại"
-              desc="Số lượng còn lại của từng nguyên liệu"
+              title="Tồn kho theo kỳ"
+              desc="Tồn đầu / Nhập / Xuất / Tồn cuối theo khoảng thời gian"
             />
             <ReportChoice
               selected={reportType === 'HISTORY'}
@@ -367,12 +422,35 @@ function WarehouseReportModal({ open, warehouses, onClose }) {
             />
           </div>
 
-          {needRange && (
+          {reportType === 'CURRENT_STOCK' ? (
+            // Tồn kho theo kỳ: bắt buộc có range, nhưng đã fill mặc định sẵn
+            // 01/06/2026 → hôm nay để user chỉ đổi khi cần. Picker chặn ngày
+            // trước 01/06/2026 (minDate = ngày có đơn đầu tiên trên app).
+            <Field
+              label="Khoảng thời gian"
+              required
+              hint="Tồn đầu = 00:00:00 ngày đầu; Tồn cuối = 23:59:59 ngày cuối. Mặc định: 01/06/2026 → hôm nay"
+            >
+              <DateRangePicker
+                from={periodRange.from}
+                to={periodRange.to}
+                onChange={(r) => {
+                  // Người dùng bấm × để xoá → tự quay về mặc định (vì báo cáo
+                  // yêu cầu có khoảng thời gian). Không để trạng thái null.
+                  if (!r.from || !r.to) setPeriodRange(defaultPeriodRange());
+                  else setPeriodRange(r);
+                }}
+                minDate={MIN_REPORT_FROM_DATE}
+                placeholder="01/06/2026 → hôm nay"
+              />
+            </Field>
+          ) : (
             <Field label="Khoảng thời gian" required hint="Chỉ lấy các thao tác trong khoảng này">
               <DateRangePicker
-                from={range.from}
-                to={range.to}
-                onChange={setRange}
+                from={historyRange.from}
+                to={historyRange.to}
+                onChange={setHistoryRange}
+                minDate={MIN_REPORT_FROM_DATE}
                 placeholder="Chọn khoảng thời gian"
               />
             </Field>
@@ -380,11 +458,11 @@ function WarehouseReportModal({ open, warehouses, onClose }) {
 
           <div className="bg-canvas rounded-xl p-3 text-xs text-muted leading-relaxed">
             <span className="font-semibold text-ink">Báo cáo: </span>
-            {reportType === 'CURRENT_STOCK' ? 'Tồn kho hiện tại' : 'Lịch sử kho'}
+            {reportType === 'CURRENT_STOCK' ? 'Tồn kho theo kỳ' : 'Lịch sử kho'}
             {' · '}
             {scope === 'ALL' ? 'Tất cả kho' : (selectedWarehouseName || 'Một kho')}
-            {needRange && range.from && range.to && (
-              <> {' · '}{new Date(range.from).toLocaleDateString('vi-VN')} → {new Date(range.to).toLocaleDateString('vi-VN')}</>
+            {summaryRange.from && summaryRange.to && (
+              <> {' · '}{new Date(summaryRange.from).toLocaleDateString('vi-VN')} → {new Date(summaryRange.to).toLocaleDateString('vi-VN')}</>
             )}
           </div>
         </div>
