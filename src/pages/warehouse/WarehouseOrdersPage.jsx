@@ -26,6 +26,7 @@ const fmtVnd = (n) => new Intl.NumberFormat('vi-VN').format(Math.round(Number(n)
 /** BE trả canDeliver; fallback tự tính cho trường hợp API cũ chưa có field. */
 function canDeliverOrder(order) {
   if (order?.canDeliver !== undefined) return !!order.canDeliver;
+  if (order?.customerLocked) return false;
   if (!mustPrepay(order)) return true;
   return order.paymentStatus === 'PAID';
 }
@@ -42,8 +43,35 @@ function mustPrepay(order) {
   return !!(order?.requirePrepaymentEffective ?? order?.requirePrepayment);
 }
 
-/** Badge cảnh báo "chưa thanh toán" hiển thị trên card + trong modal. */
+/**
+ * Lý do bị khoá nút "Giao hàng" — gồm cả 2 trường hợp:
+ *   1) Khách bị kế toán khoá SAU khi đơn đã tạo.
+ *   2) Khách yêu cầu thanh toán trước mà đơn chưa thu đủ.
+ */
+function deliverBlockReason(order) {
+  if (order?.customerLocked) {
+    return order.deliverBlockReason
+      || 'Khách hàng đã bị khoá tạo đơn mới, không thể thực giao hàng cho khách này. '
+         + 'Vui lòng liên hệ kế toán để biết thêm thông tin.';
+  }
+  const base = order?.prepaymentReason || 'Đơn yêu cầu thanh toán trước';
+  const remaining = Number(order?.remainingAmount ?? 0);
+  return remaining > 0 ? `${base} — còn thiếu ${fmtVnd(remaining)}đ` : base;
+}
+
+/** Badge cảnh báo hiển thị trên card + trong modal. */
 function PrepayBadge({ order, compact = false }) {
+  // Khách bị khoá ưu tiên trước tiên — người kho cần thấy lý do rõ ràng.
+  if (order?.customerLocked) {
+    return (
+      <span className={`inline-flex items-center gap-1 font-semibold rounded-full border
+        ${compact ? 'text-[10px] px-2 py-0.5' : 'text-xs px-2.5 py-1'}
+        bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-300 border-red-200 dark:border-red-500/28`}>
+        <Lock size={compact ? 9 : 12} />
+        Khách bị khoá
+      </span>
+    );
+  }
   if (!mustPrepay(order)) return null;
   const ok = canDeliverOrder(order);
   return (
@@ -345,8 +373,22 @@ function OrderDetailModal({ order, onClose, onDeliver, onCancel, delivering }) {
           ))}
         </div>
 
+        {/* Cảnh báo khách hàng bị khoá — ưu tiên trước vì sẽ chặn giao luôn, bất kể
+            thu tiền hay chưa. */}
+        {order?.customerLocked && (
+          <div className="mx-5 mb-3 px-3 py-2.5 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/28
+            flex items-start gap-2 flex-shrink-0">
+            <Lock size={14} className="text-red-500 mt-0.5 flex-shrink-0" />
+            <div className="text-xs text-red-600 dark:text-red-300 leading-relaxed">
+              <b>Khách hàng đã bị khoá tạo đơn mới.</b><br />
+              Không thể thực giao hàng cho khách này.
+              Vui lòng <b>liên hệ kế toán</b> để biết thêm thông tin.
+            </div>
+          </div>
+        )}
+
         {/* Cảnh báo yêu cầu thanh toán trước */}
-        {mustPrepay(order) && !deliverAllowed && (
+        {!order?.customerLocked && mustPrepay(order) && !deliverAllowed && (
           <div className="mx-5 mb-3 px-3 py-2.5 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/28
             flex items-start gap-2 flex-shrink-0">
             <Lock size={14} className="text-red-500 mt-0.5 flex-shrink-0" />
@@ -371,9 +413,7 @@ function OrderDetailModal({ order, onClose, onDeliver, onCancel, delivering }) {
           )}
           <button onClick={() => onDeliver(order.id)}
             disabled={delivering || !deliverAllowed}
-            title={!deliverAllowed
-              ? 'Khách hàng yêu cầu thanh toán trước — đơn chưa thu đủ tiền'
-              : ''}
+            title={!deliverAllowed ? deliverBlockReason(order) : ''}
             className="flex-1 flex items-center justify-center gap-2 py-3 rounded-2xl
               bg-gold text-white font-semibold text-sm
               hover:bg-gold-strong active:scale-[0.98] transition-all
@@ -383,7 +423,9 @@ function OrderDetailModal({ order, onClose, onDeliver, onCancel, delivering }) {
               : deliverAllowed ? <Truck size={16} /> : <Lock size={16} />}
             {delivering
               ? 'Đang xử lý...'
-              : deliverAllowed ? 'Bắt đầu giao hàng' : 'Chờ khách thanh toán'}
+              : deliverAllowed
+                ? 'Bắt đầu giao hàng'
+                : (order?.customerLocked ? 'Khách đã bị khoá' : 'Chờ khách thanh toán')}
           </button>
         </div>
       </div>
